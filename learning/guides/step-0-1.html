@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scenario manager · Wireless PHY Laboratory</title><link rel="stylesheet" href="../style.css"></head><body>
+<header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article><div class="eyebrow">Phase 0 · Step 0.1</div><h1>Scenario manager</h1><div class="actions"><a class="button" href="../../index.html#system">Open related workspace</a><a class="button secondary" href="../index.html">All learning guides</a></div><p class="guide-note">Use the public interactive workspace to explore saved simulation results. The guide explains the engineering principles and how to interpret the data.</p><h2 id="purpose">Purpose</h2>
+<p>One scenario describes the complete intended communication system:
+waveform, endpoints, payload, propagation, noise, reference planes,
+receiver choices, impairment intent and experiment seed. Guided
+selections expose compatible next choices. Editing a choice should never
+silently create an incompatible physical configuration.</p>
+<h2 id="what-to-distinguish">What to distinguish</h2>
+<ul>
+<li><strong>Waveform:</strong> single-carrier or multi-carrier.</li>
+<li><strong>Topology:</strong> point-to-point or multiuser; transmit and
+receive antennas do not automatically establish the number of
+independent spatial layers.</li>
+<li><strong>Propagation:</strong> identity, deterministic multipath and
+stochastic fading are different from additive noise.</li>
+<li><strong>Noise authority:</strong> normalized noise targets, physical
+link budgets, and component-level noise are alternative calibration
+strategies, not simultaneous independent sources for the same thermal
+noise.</li>
+<li><strong>Implementation status:</strong> a planned system design is
+not a simulated result. In this release the normalized, uncoded
+single-carrier AWGN chain is the implemented reference design. More
+advanced profiles are shown only as design intent.</li>
+</ul>
+<h2 id="try-it">Try it</h2>
+<p>Open the System workspace, select a design profile, and inspect the
+available blocks and guided parameter choices. Notice how the diagram
+changes for a planned design, without claiming its physics are
+implemented.</p>
+<p>Payload-only symbol dimensions are illustrative before framing and
+coding. For an ideal uncoded M-ary mapper, k = log₂(M) bits per symbol;
+if N mapped bits are not divisible by k, padding is needed. In
+multi-carrier systems, resource allocations and pilot/guard overhead
+must also be accounted for.</p>
+<nav class="pager" aria-label="Adjacent learning guides"><a href="step-0-2.html">0.2 Signal and frame representations →</a></nav></article></main><footer>Wireless PHY Laboratory · Public learning experience · Phases 0–1</footer></body></html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Communication block contracts · Wireless PHY Laboratory</title><link rel="stylesheet" href="../style.css"></head><body>
+<header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article><div class="eyebrow">Phase 0 · Step 0.3</div><h1>Communication block contracts</h1><div class="actions"><a class="button" href="../../index.html#signals">Open related workspace</a><a class="button secondary" href="../index.html">All learning guides</a></div><p class="guide-note">Use the public interactive workspace to explore saved simulation results. The guide explains the engineering principles and how to interpret the data.</p><h2 id="a-communication-block-is-a-contract">A communication block is a
+contract</h2>
+<p>A block accepts inputs in declared domains with units, reference
+planes, clocks, and coordinates. Its outputs declare the same
+information, even if the transformation changes the domain. For example,
+a mapper accepts bits and produces complex symbol labels; a
+pulse-shaping filter produces complex samples at a higher clock.</p>
+<p>Auxiliary inputs such as channel-state information must be associated
+with the right ordered antennas and subcarriers. Array dimensions alone
+do not guarantee compatibility.</p>
+<h2 id="fixture-examples">Fixture examples</h2>
+<ul>
+<li>Bit identity: the supplied bits 1,0,0,1,1,1,0,0 pass unchanged. This
+tests the boundary, not channel coding.</li>
+<li>Complex sample arithmetic: a fixture doubles sample amplitude, y[n]
+= 2x[n]. Mean-square amplitude increases fourfold, but this is
+normalized arithmetic, not an RF amplifier model.</li>
+<li>Future CSI: the illustrative selected grid has two antennas, two
+OFDM symbols and four selected subcarriers. Reversing the
+receive-antenna labels of the supplied channel response must be rejected
+even though array dimensions are unchanged.</li>
+</ul>
+<p>Actual signal-processing blocks also need independent scientific
+validation. Frame identity alone is not proof of equality, alignment or
+a physical transform.</p>
+<h2 id="try-it">Try it</h2>
+<p>Open Signals and compare two consecutive reference planes. What input
+domain is required, and what output domain results?</p>
+<nav class="pager" aria-label="Adjacent learning guides"><a href="step-0-2.html">← 0.2 Signal and frame representations</a><a href="step-0-4.html">0.4 Execution and tracing →</a></nav></article></main><footer>Wireless PHY Laboratory · Public learning experience · Phases 0–1</footer></body></html>

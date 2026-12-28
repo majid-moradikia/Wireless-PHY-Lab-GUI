@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signal and frame representations · Wireless PHY Laboratory</title><link rel="stylesheet" href="../style.css"></head><body>
+<header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article><div class="eyebrow">Phase 0 · Step 0.2</div><h1>Signal and frame representations</h1><div class="actions"><a class="button" href="../../index.html#signals">Open related workspace</a><a class="button secondary" href="../index.html">All learning guides</a></div><p class="guide-note">Use the public interactive workspace to explore saved simulation results. The guide explains the engineering principles and how to interpret the data.</p><h2 id="why-standard-signal-and-frame-representations-matter">Why
+standard signal and frame representations matter</h2>
+<p>A bit vector, a sequence of constellation symbols, and an oversampled
+I/Q waveform are not interchangeable. Each needs a physical or
+mathematical <strong>domain, units, axis labels, reference plane and
+validity window</strong> so that later blocks and measurements interpret
+it correctly.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Domain</th>
+<th>What it contains</th>
+<th>Coordinate examples</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Bits</td>
+<td>Ordered binary labels; identify frame and field</td>
+<td>Bit indices</td>
+</tr>
+<tr class="even">
+<td>Symbols</td>
+<td>Complex modulation points</td>
+<td>Symbol indices</td>
+</tr>
+<tr class="odd">
+<td>Sampled baseband</td>
+<td>Complex I/Q samples, including finite pulse tails</td>
+<td>Sample time, antenna</td>
+</tr>
+<tr class="even">
+<td>Resource grid (planned)</td>
+<td>Symbols on time-frequency resources</td>
+<td>OFDM symbol, subcarrier, antenna or layer</td>
+</tr>
+<tr class="odd">
+<td>Channel response (planned)</td>
+<td>Transformation from specified TX ports to RX ports</td>
+<td>Delay/subcarrier, transmit and receive antenna</td>
+</tr>
+</tbody>
+</table>
+<h2 id="frames-and-samples">Frames and samples</h2>
+<p>A frame may contain payload, headers, CRC and padding. Field
+boundaries identify exactly which bits are useful data and which are
+overhead. Separate frame identity from signal identity: filtering mixes
+samples, so associating a frame with a signal does not imply one-to-one
+bit ancestry.</p>
+<p>At samples-per-symbol L and symbol rate Rs, sample rate Fs = L Rs. A
+sample index n has time t = n/Fs relative to the declared origin. A
+defined valid interval distinguishes meaningful observations from
+transient or padding samples.</p>
+<h2 id="try-it">Try it</h2>
+<p>Open Signals and inspect the actual boundary values. Compare a frame
+bit string with the corresponding mapped symbols and the oversampled
+waveform. Identify the reference plane before comparing amplitudes.</p>
+<h2>Key equations</h2><p class="math-block"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>F</mi><mi>s</mi></msub><mo>=</mo><mi>L</mi><msub><mi>R</mi><mi>s</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><mi>t</mi><mrow><mo stretchy="true" form="prefix">[</mo><mi>n</mi><mo stretchy="true" form="postfix">]</mo></mrow><mo>=</mo><mfrac><mi>n</mi><msub><mi>F</mi><mi>s</mi></msub></mfrac></mrow><annotation encoding="application/x-tex">F_s=L R_s,\qquad t[n]=\frac{n}{F_s}</annotation></semantics></math></p>
+<nav class="pager" aria-label="Adjacent learning guides"><a href="step-0-1.html">← 0.1 Scenario manager</a><a href="step-0-3.html">0.3 Communication block contracts →</a></nav></article></main><footer>Wireless PHY Laboratory · Public learning experience · Phases 0–1</footer></body></html>

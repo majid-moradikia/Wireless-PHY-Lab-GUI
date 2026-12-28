@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Execution and tracing · Wireless PHY Laboratory</title><link rel="stylesheet" href="../style.css"></head><body>
+<header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article><div class="eyebrow">Phase 0 · Step 0.4</div><h1>Execution and tracing</h1><div class="actions"><a class="button" href="../../index.html#signals">Open related workspace</a><a class="button secondary" href="../index.html">All learning guides</a></div><p class="guide-note">Use the public interactive workspace to explore saved simulation results. The guide explains the engineering principles and how to interpret the data.</p><h2 id="follow-one-actual-run">Follow one actual run</h2>
+<p>The scenario selects an ordered chain of compatible blocks.
+Experiment records identify the run, scenario, block reference plane,
+frame and stage when applicable. An input is associated with its actual
+predecessor output or with an explicit external signal, rather than a
+separately regenerated copy that merely looks similar.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Run stage</th>
+<th>Educational meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Completed</td>
+<td>Actual accepted input and output can be inspected</td>
+</tr>
+<tr class="even">
+<td>Failed</td>
+<td>The attempted input and reason remain identifiable; no fabricated
+output is accepted</td>
+</tr>
+<tr class="odd">
+<td>Skipped</td>
+<td>No result is implied</td>
+</tr>
+</tbody>
+</table>
+<h2 id="controlled-numerical-example">Controlled numerical example</h2>
+<p>For a supplied complex sample, use the arithmetic sequence y = 2x, z
+= y + c, r = (z − c)/2 with c = 0.25 − j0.125. For x = 0.5 + j0.25, the
+actual example is 0.5+j0.25 → 1+j0.5 → 1.25+j0.375 → 0.5+j0.25. The
+restored supplied array equals the original in this fixture, not because
+of an RF propagation model.</p>
+<h2 id="why-random-streams-matter">Why random streams matter</h2>
+<p>A fixed chosen seed makes an experiment reproducible. Independent
+repeated trials require separate random draws with a defined stream and
+trial policy. Two views of one saved run must agree on its actual
+signal, not just its label. Paired comparisons reuse the same received
+observations; unpaired experiments do not support the same
+conclusions.</p>
+<h2 id="try-it">Try it</h2>
+<p>Open Signals or the Integrated lab, select a frame, and follow its
+actual bits and I/Q samples. Distinguish a one-frame trace from an
+aggregate performance curve.</p>
+<nav class="pager" aria-label="Adjacent learning guides"><a href="step-0-3.html">← 0.3 Communication block contracts</a><a href="step-0-5.html">0.5 Measurement and performance →</a></nav></article></main><footer>Wireless PHY Laboratory · Public learning experience · Phases 0–1</footer></body></html>
