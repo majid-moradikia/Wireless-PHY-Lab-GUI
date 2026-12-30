@@ -483,11 +483,19 @@ const registry=[
     "status": "Recorded experiment"
   },
   {
+    "id": "scheduler",
+    "label": "Channel-aware time-slot scheduling and proportional fairness",
+    "area": "system",
+    "group": "Phase 8 · Multiuser communication",
+    "step": "8.2",
+    "keywords": "multiuser channel-aware scheduling proportional fairness round robin RR max-SNR PF allocation airtime throughput goodput Jain uplink downlink near-far","status": "Recorded experiment"
+  },
+  {
     "id": "learn",
     "label": "Learn",
     "area": "learn",
     "group": "Getting started & shared tools",
-    "step": "0–8.1",
+    "step": "0–8.2",
     "keywords": "guide definitions formulas interview questions concepts tutorial",
     "status": "Learning resources"
   }
@@ -497,7 +505,7 @@ const standalone=[
  {href:"./phase2/path_loss.html",label:"Large-scale propagation and path loss",group:"Phase 2 · Physical wireless link",step:"2.2",keywords:"propagation distance FSPL shadowing path loss",status:"Engineering guide"},
  {href:"./phase2/link_budget.html",label:"Standalone link budget",group:"Phase 2 · Physical wireless link",step:"2.3",keywords:"EIRP antenna gain margin link budget",status:"Engineering guide"},
  {href:"./phase2/receiver_noise.html",label:"Receiver noise and sensitivity",group:"Phase 2 · Physical wireless link",step:"2.4",keywords:"noise figure Friis thermal sensitivity",status:"Engineering guide"},
- {href:"./learning/index.html",label:"All learning guides",group:"Getting started & shared tools",step:"0–8.1",keywords:"learning guides mathematics tutorials interviews",status:"Learning resources"}
+ {href:"./learning/index.html",label:"All learning guides",group:"Getting started & shared tools",step:"0–8.2",keywords:"learning guides mathematics tutorials interviews",status:"Learning resources"}
 ];
 const entries=[...registry,...standalone];
 const byId=new Map(registry.map(r=>[r.id,r]));
@@ -594,8 +602,9 @@ function overviewMarkup(){
  ["mimoofdm","Inspect practical MIMO-OFDM","Pilot estimation, prefix and spatial detection"],
  ["codedmimo","Compare integrated coded MIMO-OFDM","Causal spatial mode and modulation versus reliability and goodput"],
  ["multiuser","Explore two-user uplink and downlink","Predefined TDMA versus a deliberate cochannel collision"],
+ ["scheduler","Compare channel-aware schedulers","Round robin, max-SNR and proportional fair: time allocation versus correct payload"],
  ].map(([id,label,desc])=>'<div>'+btn("nav",label,id,"ux-task-button")+'<small>'+esc(desc)+'</small></div>').join("")+'</div></section>'
- +'<section class="panel"><h2>What is available?</h2><p>Steps 0–8.1 are preserved. The browser shows bounded, actual Python-generated simulation records and engineering calculations, and clearly distinguishes idealized blocks, bypasses and planned design configurations. It is not a general-purpose live simulator.</p></section>';
+ +'<section class="panel"><h2>What is available?</h2><p>Steps 0–8.2 are preserved. The browser shows bounded, actual Python-generated simulation records and engineering calculations, and clearly distinguishes idealized blocks, bypasses and planned design configurations. It is not a general-purpose live simulator.</p></section>';
 }
 function focusHeading(app){
  const h=app?.querySelector("h1");if(!h)return;
