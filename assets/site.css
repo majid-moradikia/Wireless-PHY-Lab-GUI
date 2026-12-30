@@ -90,3 +90,73 @@
 
 /* Narrow-view OFDM experiment hashes: wrap complete identifiers without clipping or altering desktop. */
 @media(max-width:780px){#app .muted span[id^="ofdm"][id$="-experiment-id"]{overflow-wrap:anywhere}}
+
+/* Usability milestone: compact shell, one categorized experiment catalog, existing workspace styling retained. */
+.ux-mast{padding-top:12px;padding-bottom:12px}
+.ux-mast-actions{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.ux-find{color:#122e45;background:#e7f4f6;border:1px solid #c7dadc;font-size:14px}
+.ux-find:hover{background:white}
+.ux-primary-nav{display:flex;flex-wrap:nowrap;justify-content:space-between;gap:2px;overflow-x:auto;padding:5px max(14px,calc((100% - 1132px)/2))}
+.ux-primary-nav button{font-size:14px;padding:9px 10px;min-height:42px;border:0;white-space:nowrap}
+.ux-primary-nav .ux-current-area,.ux-mobile-areas .ux-current-area{background:var(--blue-soft);color:var(--blue);font-weight:720}
+.ux-mobile-bar,.ux-mobile-areas{display:none}
+.ux-context{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 14px;color:var(--muted);font-size:13px;min-height:30px}
+.ux-context nav{min-width:0;overflow-wrap:anywhere}
+.ux-context [hidden]{display:none!important}
+.ux-local{position:relative;margin:0;flex-shrink:0;max-width:48%;border:0;background:none}
+.ux-local>summary{font-size:13px;cursor:pointer;color:var(--blue);padding:6px 8px;min-height:32px}
+.ux-local>ul{list-style:none;position:absolute;z-index:12;right:0;top:100%;width:min(360px,calc(100vw - 24px));max-height:min(420px,60vh);overflow:auto;margin:3px 0 0;padding:6px;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #122e451c}
+.ux-local li button{display:block;width:100%;text-align:left;border:0;color:var(--blue);white-space:normal;min-height:38px;font-size:13px}
+.ux-catalog{box-sizing:border-box;width:min(760px,calc(100vw - 36px));max-height:min(720px,84vh);overflow:auto;padding:20px 22px;border:1px solid var(--line);border-radius:12px;background:white;color:var(--ink);box-shadow:0 16px 48px #122e453b}
+.ux-catalog:not([open]){display:none}
+.ux-catalog::backdrop{background:#122e45a0}
+.ux-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.ux-dialog-head h2{margin:0}
+.ux-dialog-head button{min-height:40px;flex-shrink:0}
+.ux-search-field{max-width:none;margin:0}
+.ux-search-field input{width:100%;min-height:44px;padding:9px 12px;border:1px solid #b9c8d7;border-radius:8px}
+#ux-catalog-count{font-size:13px;margin:8px 0}
+.ux-catalog-group{margin:8px 0;border:1px solid var(--line);border-radius:8px;background:#fff}
+.ux-catalog-group>summary{padding:10px 12px;color:#122e45;font-weight:680;cursor:pointer}
+.ux-catalog-group .ux-count{font-size:12px;color:var(--muted);font-weight:500;margin-left:6px}
+.ux-catalog-group>ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));list-style:none;gap:6px;padding:6px 10px 10px;margin:0}
+.ux-catalog-group li{min-width:0;border:1px solid var(--line);border-radius:6px;padding:4px 7px 7px}
+.ux-catalog-link{display:block;color:var(--blue);background:transparent;border:0;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:40px;padding:7px 6px;text-decoration:none;font-weight:650}
+.ux-catalog-link[aria-current="page"]{background:var(--blue-soft);font-weight:720;border-radius:5px}
+.ux-catalog-caption{display:block;color:var(--muted);font-size:12px;margin:0 6px}
+.ux-start-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ux-start-grid>div{display:flex;align-items:flex-start;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:8px;padding:14px}
+.ux-start-grid h3,.ux-start-grid p{margin:0}
+.ux-start-grid p{flex:1}
+.ux-start-grid button{margin-top:8px;white-space:normal}
+.ux-task-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ux-task-list>div{min-width:0;border:1px solid var(--line);padding:10px 12px;border-radius:7px}
+.ux-task-list .ux-task-button{border:0;text-align:left;color:var(--blue);min-height:35px;white-space:normal;padding:4px 0}
+.ux-task-list small{display:block;color:var(--muted)}
+.ux-system-paths>summary,.ux-related>summary{cursor:pointer;color:var(--blue);font-weight:650;padding:8px 0}
+.ux-system-paths>.panel:first-of-type{margin-top:12px}
+@media(max-width:900px){
+ .ux-primary-nav{display:none}
+ .ux-mast-actions{display:none}
+ .ux-mast{padding:12px 16px}
+ .ux-mobile-bar{display:flex;background:#fff;border-bottom:1px solid var(--line);padding:6px 12px}
+ .ux-mobile-bar button{width:100%;font-size:14px;color:var(--blue);background:var(--blue-soft);border:1px solid #b9c8d7;min-height:41px}
+ .ux-mobile-areas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:14px}
+ .ux-mobile-areas button{font-size:13px;white-space:normal}
+}
+@media(max-width:600px){
+ .ux-mast{padding:10px 12px}
+ .ux-context{font-size:12px;margin:0 0 8px;gap:5px}
+ .ux-catalog{width:calc(100vw - 16px);max-height:90vh;padding:14px 12px}
+ .ux-catalog-group>ul{grid-template-columns:1fr}
+ .ux-start-grid,.ux-task-list{grid-template-columns:1fr}
+ .ux-start-grid>div{padding:12px}
+ .ux-start-grid p{font-size:14px}
+ .ux-local>summary{padding:5px 4px;font-size:12px}
+}
+/* Keep the scientific title above the first desktop fold, even with a status note. */
+@media(min-width:901px){
+ .ux-mast{padding-top:10px;padding-bottom:10px}
+ main{padding-top:8px}
+ .ux-context{margin-bottom:10px}
+}
