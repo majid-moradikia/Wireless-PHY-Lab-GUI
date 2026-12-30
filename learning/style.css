@@ -35,3 +35,10 @@ article p,article li {overflow-wrap:anywhere} article .math.display,article .mat
 .guide-phase .tile .button{padding:6px 9px;font-size:.85rem}
 @media(max-width:680px){.guide-filters{grid-template-columns:minmax(0,1fr) auto}.guide-filters>div:first-child{grid-column:1/-1}.guide-start{gap:10px}.guide-start .actions{flex:1 1 auto}.guide-phase>summary{padding:11px}.guide-phase .tiles{padding:9px}}
 @media(max-width:450px){.guide-catalog{padding-top:12px}.guide-intro{padding:13px}.guide-intro>p{font-size:.9rem}.guide-start{padding:10px}.guide-start p{font-size:.9rem}.guide-start .actions{gap:6px}.guide-start .button{font-size:.87rem;padding:7px 9px}.guide-quick-links{gap:5px 14px}.guide-find h2{font-size:1.13rem}.guide-phase>summary h2{font-size:.98rem}.guide-count{font-size:.76rem}.guide-phase .tiles{grid-template-columns:1fr}.guide-phase .tile h3{font-size:.95rem}}
+
+/* Same native-select font fallback as the laboratory; no custom widget. */
+select,.guide-filters select{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif}
+select option{font-family:inherit}
+
+/* Keep inline links clickable in Chromium environments with degenerate system-ui glyph bounds; preserve normal inline wrapping. */
+a{font-family:Arial,"Helvetica Neue",Helvetica,sans-serif}

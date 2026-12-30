@@ -2,10 +2,10 @@
  * Route-scoped immutable objects, compressed/raw integrity, bounded loading. */
 (function(g){
  "use strict";
- const MANIFEST_SHA256="4a36a07d95521697007b12f67145b5be116c85e062aecb469a58daf866c6dd76";
+ const MANIFEST_SHA256="2f670b3551c919152885c8f5f40eb8cf0e99def91b4dfb1c5c62c039f6f6c2e5";
  const baseURL=new URL(".",document.currentScript.src);
  let manifest=null, manifestPromise=null;
- const pending=new Map(), queue=[];
+ const pending=new Map(), queue=[], caseIndices=new Map();
  const MAX_ACTIVE=3;
  let active=0;
  const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -80,19 +80,72 @@
   if(size!==undefined&&bytes.byteLength!==size)throw Error("Unexpected "+label+" length");
   if(!/^[0-9a-f]{64}$/.test(hash)||await digest(bytes)!==hash)throw Error("SHA-256 mismatch for "+label);
  }
- async function bytesFor(path, expected, rec){
+ // A progress observer receives actual authenticated-object bytes read, not
+ // estimated network timing or decoded waveform sizes. The route ticket guards
+ // obsolete observers. Verification/decompression/parsing are separate phases.
+ function snapshot(rec){
+  const parts=rec.parts??[];
+  const received=parts.reduce((n,p)=>n+p.received,0),total=rec.total??0;
+  let phase=rec.phase;
+  if(phase==="transfer"&&received===total){
+   phase=parts.some(p=>p.phase==="decode")?"decode":
+    parts.some(p=>p.phase==="verify-compressed")?"verify-compressed":
+    parts.some(p=>p.phase==="verify-decoded"||p.phase==="decoded")?"verify-decoded":"verify-compressed";
+  }
+  return {name:rec.name,key:rec.key,scope:rec.scope,phase,received,total,
+   partsRead:parts.filter(p=>p.received===p.bytes).length,
+   partsVerified:parts.filter(p=>p.verified).length,partCount:parts.length,
+   retrying:parts.some(p=>p.phase==="retry")};
+ }
+ function notifyProgress(rec,phase){
+  if(!rec||rec.cancelled)return;
+  if(phase)rec.phase=phase;
+  const progress=snapshot(rec);
+  for(const listener of rec.listeners){
+   try{listener(progress);}catch(e){/* Presentation never weakens integrity checks. */}
+  }
+ }
+ async function bytesFor(path, expected, rec, index){
   let last;
   for(let attempt=0;attempt<2;attempt++){
    cancelled(rec);
+   const part=rec?.parts?.[index];
+   if(part){
+    part.received=0;part.verified=false;part.phase=attempt?"retry":"download";
+    notifyProgress(rec);
+   }
    try{
     const options={credentials:"same-origin",cache:attempt?"reload":"default"};
     if(rec&&rec.controller)options.signal=rec.controller.signal;
     const response=await fetch(new URL(path,baseURL),options);
     if(!response.ok)throw Error("HTTP "+response.status);
-    const bytes=new Uint8Array(await response.arrayBuffer());
+    let bytes;
+    // Read only the pinned byte count. Stream when supported, and retain
+    // the original arrayBuffer path for older browsers/test harnesses.
+    if(part&&response.body&&typeof response.body.getReader==="function"){
+     const reader=response.body.getReader();
+     bytes=new Uint8Array(expected.bytes);
+     try {
+      for(;;){
+       cancelled(rec);
+       const {done,value}=await reader.read();
+       if(done)break;
+       if(part.received+value.byteLength>bytes.length)throw Error("Unexpected saved asset length");
+       bytes.set(value,part.received);part.received+=value.byteLength;part.phase="download";
+       notifyProgress(rec);
+      }
+      if(part.received!==bytes.length)throw Error("Unexpected saved asset length");
+     }catch(e){try{await reader.cancel();}catch(_){}throw e;}
+     finally{reader.releaseLock();}
+    }else{
+     bytes=new Uint8Array(await response.arrayBuffer());
+     if(part){part.received=Math.min(part.bytes,bytes.byteLength);notifyProgress(rec);}
+    }
     cancelled(rec);
+    if(part){part.phase="verify-compressed";notifyProgress(rec);}
     await check(bytes,expected.bytes,expected.sha256,"saved asset");
     cancelled(rec);
+    if(part){part.verified=true;part.phase="verified";notifyProgress(rec);}
     return bytes;
    }catch(e){last=e;cancelled(rec);if(!attempt)await delay(250);}
   }
@@ -143,14 +196,37 @@
   if(ztotal!==item.compressed_bytes||(item.mode==="members"&&rtotal!==item.raw_bytes))throw Error("Incomplete saved dataset manifest");
  }
  async function requestData(name,rec,key){
+  notifyProgress(rec,"manifest");
   const m=await getManifest();cancelled(rec);
   if(!Object.prototype.hasOwnProperty.call(m,name))throw Error("Unknown dataset: "+name);
   let item=m[name];
   if(key!==undefined){
-   if(!item.case_map||!Object.prototype.hasOwnProperty.call(item.case_map,key))throw Error("Unknown saved case: "+key);
-   item=item.case_map[key];
+   let index=item.case_map;
+   // Newly partitioned legacy routes have a separate, hash-pinned gzip
+   // catalogue. It is fetched only when that route requests its first case.
+   // Old inline maps are unchanged. Decoded catalogue metadata is kept only
+   // while a route uses it; full numerical data remains application-owned.
+   if(item.case_index){
+    index=caseIndices.get(name);
+    if(!index){
+     rec.scope="case-index";
+     index=await decodeEntry(item.case_index,rec);cancelled(rec);
+     if(!index||typeof index!=="object"||Array.isArray(index)||
+      Object.keys(index).length!==item.case_count)throw Error("Invalid saved case catalogue");
+     for(const entry of Object.values(index))validateEntry(entry);
+     caseIndices.set(name,index);
+    }
+   }
+   if(!index||!Object.prototype.hasOwnProperty.call(index,key))throw Error("Unknown saved case: "+key);
+   item=index[key];rec.scope="case";
   }
-  validateEntry(item);
+  return decodeEntry(item,rec);
+ }
+ async function decodeEntry(item,rec){
+  cancelled(rec);validateEntry(item);
+  rec.total=item.compressed_bytes;
+  rec.parts=item.parts.map(part=>({bytes:part.bytes,received:0,verified:false,phase:"queued"}));
+  notifyProgress(rec,"transfer");
   let raw;
   if(item.mode==="single-gzip"){
    // Preserved legacy shards and original compressed wrappers: slices of one member.
@@ -159,11 +235,16 @@
    for(let i=0;i<item.parts.length;i+=MAX_ACTIVE){
     cancelled(rec);
     const items=item.parts.slice(i,i+MAX_ACTIVE);
-    const slices=await Promise.all(items.map(part=>schedule(()=>bytesFor(part.path,part,rec))));
+    const slices=await Promise.all(items.map((part,j)=>schedule(()=>bytesFor(part.path,part,rec,i+j))));
     for(const slice of slices){zipped.set(slice,offset);offset+=slice.length;}
    }
+   notifyProgress(rec,"verify-compressed");
    await check(zipped,item.compressed_bytes,item.compressed_sha256,"compressed dataset");
    cancelled(rec);
+   notifyProgress(rec,"decode");
+   // Yield before any synchronous fallback so the stage and Cancel control
+   // have an opportunity to render. Already executing JS cannot be preempted.
+   await delay(0);
    raw=await schedule(()=>{cancelled(rec);return decompress(zipped,item.raw_bytes);});
   }else{
    // Independent gzip members. The pinned manifest order, length and digest of
@@ -173,41 +254,55 @@
    for(let i=0;i<item.parts.length;i+=MAX_ACTIVE){
     cancelled(rec);
     const items=item.parts.slice(i,i+MAX_ACTIVE);
-    const slices=await Promise.all(items.map(part=>schedule(async()=>{
-     const zipped=await bytesFor(part.path,part,rec);cancelled(rec);
+    const slices=await Promise.all(items.map((part,j)=>schedule(async()=>{
+     const index=i+j,zipped=await bytesFor(part.path,part,rec,index);cancelled(rec);
+     rec.parts[index].phase="decode";notifyProgress(rec);
+     await delay(0);cancelled(rec);
      const segment=await decompress(zipped,part.raw_bytes);cancelled(rec);
+     rec.parts[index].phase="verify-decoded";notifyProgress(rec);
      await check(segment,part.raw_bytes,part.raw_sha256,"decoded member");
+     rec.parts[index].phase="decoded";notifyProgress(rec);
      return segment;
     })));
     for(const slice of slices){raw.set(slice,offset);offset+=slice.length;}
    }
   }
   cancelled(rec);
+  notifyProgress(rec,"verify-decoded");
   await check(raw,item.raw_bytes,item.sha256,"decoded dataset");
   cancelled(rec);
+  notifyProgress(rec,"parse");await delay(0);cancelled(rec);
   const parsed=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   cancelled(rec);
+  notifyProgress(rec,"ready");
   return parsed;
  }
- function loadRecord(name,key){
+ function loadRecord(name,key,onProgress){
   const id=key===undefined?name:JSON.stringify([name,key]);
-  if(pending.has(id))return pending.get(id).promise;
-  const rec={name,key,cancelled:false,controller:typeof g.AbortController==="function"?new g.AbortController():null,promise:null};
+  if(pending.has(id)){
+   const rec=pending.get(id);
+   if(typeof onProgress==="function"){rec.listeners.add(onProgress);notifyProgress(rec);}
+   return rec.promise;
+  }
+  const rec={name,key,cancelled:false,controller:typeof g.AbortController==="function"?new g.AbortController():null,
+   promise:null,listeners:new Set(),scope:key===undefined?"workspace":"case",phase:"manifest",parts:[],total:0};
+  if(typeof onProgress==="function")rec.listeners.add(onProgress);
   const p=requestData(name,rec,key);rec.promise=p;pending.set(id,rec);
-  const done=()=>{if(pending.get(id)===rec)pending.delete(id);};
+  const done=()=>{rec.listeners.clear();if(pending.get(id)===rec)pending.delete(id);};
   p.then(done,done);
   return p;
  }
- function load(name){return loadRecord(name,undefined);}
- function loadCase(name,key){return loadRecord(name,String(key));}
+ function load(name,onProgress){return loadRecord(name,undefined,onProgress);}
+ function loadCase(name,key,onProgress){return loadRecord(name,String(key),onProgress);}
  function cancelPending(id,rec){
-  pending.delete(id);rec.cancelled=true;
+  pending.delete(id);rec.cancelled=true;rec.listeners.clear();
   if(rec.controller)rec.controller.abort();
  }
  // Browser retains compressed HTTP-cache bytes; loader does not retain decoded
  // objects. Existing application owns the currently required route objects.
  function retain(names){
   const keep=new Set(names);
+  for(const name of caseIndices.keys())if(!keep.has(name))caseIndices.delete(name);
   for(const [id,rec] of pending){
    if(keep.has(rec.name))continue;
    cancelPending(id,rec);

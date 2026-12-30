@@ -3,7 +3,11 @@
 const startup=document.getElementById("startup-status");
 let base;
 try {
- base=await window.phyData.load("base");
+ base=await window.phyData.load("base",progress=>{
+  if(!startup)return;
+  const phases={manifest:"Checking saved-data catalogue",transfer:"Reading foundation data", "verify-compressed":"Checking compressed foundation data",decode:"Decoding foundation data","verify-decoded":"Checking decoded foundation data",parse:"Reading verified foundation data",ready:"Opening laboratory"};
+  startup.textContent=(phases[progress.phase]??"Loading foundation data")+(progress.total?" · "+progress.received.toLocaleString()+" / "+progress.total.toLocaleString()+" saved bytes · "+progress.partsVerified+" / "+progress.partCount+" compressed parts checked":"")+".";
+ });
 } catch(error) {
  if(startup){startup.textContent="The interactive data could not load. Check your connection and reload this page, or continue with the static preview and learning guides.";startup.setAttribute("role","alert");}
  return;
@@ -47,8 +51,87 @@ function choose(index,value){const p=prof(),d=draft(),s=p.steps[index];const pre
  render();focusId(d.mode==="guided"?(complete()?"config-review":"guided-question"):`adv-${Math.min(index+1,p.steps.length-1)}`);
 }
 function focusId(id,scroll=true){if(pendingRoute!==null){deferredFocus={id,scroll,page:state.page};return;}requestAnimationFrame(()=>{const e=document.getElementById(id);if(e){if(scroll)e.scrollIntoView({block:"nearest",behavior:"auto"});e.focus({preventScroll:true});}});}
-let uxNavFocus=false, uxGuideRestore=null;
-function navTo(page){if(!pages.some(p=>p[0]===page))return;uxNavFocus=true;if(state.page!==page){uxGuideRestore=null;state.page=page;state.notice="";location.hash=page;render();window.scrollTo({top:0,behavior:"auto"});}else render();}
+let uxNavFocus=false, uxGuideRestore=null, uxRouteNotice="";
+const uxViews=new Map(),uxHistoryKey="wirelessPhyWorkspaceState",uxRelease="step77-ux-r2";
+let uxHistoryTimer=null,uxHistoryNavigationTimer=null;
+const uxValidRoute=page=>pages.some(p=>p[0]===page);
+// Capture only presentation state; no decoded simulation arrays enter history/session storage.
+function uxViewSnapshot(){
+ const route=app.getAttribute("data-ready-route");if(!route)return null;
+ const details=[];const occ=new Map();
+ for(const e of app.querySelectorAll("details:not(.phy-plot-values)")){
+  const label=String(e.querySelector("summary")?.textContent??"").trim(),key=e.id?"#"+e.id:label;
+  const n=occ.get(key)||0;occ.set(key,n+1);details.push({key,n,open:e.open});
+ }
+ const plots={};
+ for(const e of app.querySelectorAll(".phy-plot")){
+  const c=e.parentElement;if(!c?.id||typeof window.PhyPlot?.snapshot!=="function")continue;
+  const value=window.PhyPlot.snapshot(c);if(value)plots[c.id]=value;
+ }
+ const f=document.activeElement;let focus=null;
+ if(f&&app.contains(f)){
+  if(f.id)focus={id:f.id};
+  else if(f.dataset.action)focus={action:f.dataset.action,value:f.dataset.value??"",label:f.textContent.trim()};
+ }
+ return {route,details,plots,focus,scrollY:Math.max(0,window.scrollY)};
+}
+function uxRememberView(){const v=uxViewSnapshot();if(v)uxViews.set(v.route,v);return v;}
+function uxApplyView(view,{focus=false,restoreExpanded=false,scroll=false}={}){
+ if(!view||view.route!==state.page)return;
+ const wanted=Array.isArray(view.details)?view.details:[],occ=new Map();
+ for(const e of app.querySelectorAll("details:not(.phy-plot-values)")){
+  const label=String(e.querySelector("summary")?.textContent??"").trim(),key=e.id?"#"+e.id:label;
+  const n=occ.get(key)||0;occ.set(key,n+1);
+  const d=wanted.find(x=>x&&x.key===key&&x.n===n);if(d&&typeof d.open==="boolean")e.open=d.open;
+ }
+ if(view.plots&&typeof view.plots==="object"&&typeof window.PhyPlot?.restore==="function"){
+  for(const [id,v] of Object.entries(view.plots)){const c=document.getElementById(id);if(c&&app.contains(c))window.PhyPlot.restore(c,v,{restoreExpanded});}
+ }
+ if(focus&&view.focus){
+  const f=view.focus;
+  const e=f.id?document.getElementById(f.id):[...app.querySelectorAll("[data-action]")].find(x=>x.dataset.action===f.action&&(x.dataset.value??"")===f.value&&x.textContent.trim()===f.label);
+  if(e&&app.contains(e)&&!e.disabled&&e.getClientRects().length)e.focus({preventScroll:true});
+  else window.PhyNavigation.focusHeading(app);
+ }
+ if(scroll&&Number.isFinite(view.scrollY))requestAnimationFrame(()=>{if(state.page===view.route)window.scrollTo({top:Math.max(0,view.scrollY),behavior:"auto"});});
+}
+function uxPackRecord(){
+ const view=uxRememberView();
+ if(!view||view.route!==state.page)return null;
+ try{
+  const record={version:2,release:uxRelease,route:state.page,state:JSON.parse(JSON.stringify(state)),view,savedAt:Date.now()};
+  return JSON.stringify(record).length<=196608?record:null;
+ }catch(_){return null;}
+}
+function uxSaveHistory(){
+ if(uxHistoryTimer!==null){clearTimeout(uxHistoryTimer);uxHistoryTimer=null;}
+ const record=uxPackRecord();if(!record)return;
+ // Never overwrite a different history destination during a hash change.
+ if((location.hash.slice(1)||"overview")!==record.route)return;
+ try{const old=history.state&&typeof history.state==="object"?history.state:{};history.replaceState({...old,[uxHistoryKey]:record},"");}catch(_){}
+}
+function uxScheduleHistory(){
+ if(uxHistoryTimer===null)uxHistoryTimer=setTimeout(()=>{uxHistoryTimer=null;uxSaveHistory();},180);
+}
+function uxCanonicalHash(page){
+ try{history.replaceState(null,"","#"+page);}catch(_){location.hash=page;}
+}
+function uxResolveHash(){
+ const raw=location.hash.slice(1);
+ if(!raw||raw==="main"){if(raw==="main")uxCanonicalHash("overview");return "overview";}
+ if(uxValidRoute(raw))return raw;
+ uxRouteNotice="The requested workspace was not found. Showing Overview; use Find experiment to locate a workspace.";
+ uxCanonicalHash("overview");return "overview";
+}
+function navTo(page){
+ if(!uxValidRoute(page))return;
+ uxNavFocus=true;uxRouteNotice="";
+ if(state.page!==page){
+  uxSaveHistory();uxGuideRestore=null;state.page=page;state.notice="";
+  try{history.pushState(null,"","#"+page);}catch(_){location.hash=page;}
+  render();window.scrollTo({top:0,behavior:"auto"});
+ }else render();
+}
 function profileChange(id){if(!C.profiles.some(p=>p.id===id))return;state.profile=id;state.block="mapper";state.notice="";state.imp="carrier_offset";render();}
 function diagramModel(leaf){
  const c=leaf.configuration,t=c.topology,w=c.waveform,ofdm=w.kind==="ofdm",rf=c.model_detail==="rf_components",physical=c.model_detail!=="baseband",multi=t.kind==="ap_users";
@@ -101,12 +184,27 @@ function topologyText(c){
  const t=c.topology;if(t.kind==="point_to_point")return `${t.tx_antennas} × ${t.rx_antennas} · ${t.spatial_streams} stream(s)`;
  return `${t.configured_users} configured / ${t.active_users} active UEs · AP ${t.ap_antennas} / UE ${t.ue_antennas} ports`;
 }
+function systemReplayTopics(c){
+ const t=c.topology,ofdm=c.waveform.kind==="ofdm",multi=t.kind==="ap_users";
+ if(multi)return [["ofdmmultipath","OFDM multipath (4.2)"],["mimoofdm","Single-user MIMO-OFDM (7.7)"],["codedofdm","Single-user coded OFDM (6.7)"]];
+ if(ofdm&&t.tx_antennas>1)return [["mimoofdm","Practical MIMO-OFDM (7.7)"],["mimo","Spatial multiplexing (7.6)"],["ofdmchannelestimation","OFDM channel estimation (4.4)"],["csi","Practical receive CSI (7.3)"],["ofdmmultipath","OFDM multipath (4.2)"]];
+ if(ofdm)return [...(c.model_detail==="rf_components"?[["ofdmrfimpairments","OFDM RF impairments (4.5)"]]:[]),["ofdm","OFDM fundamentals (4.1)"],["ofdmmultipath","OFDM multipath (4.2)"],["ofdmequalization","OFDM equalization (4.3)"],["ofdmchannelestimation","OFDM channel estimation (4.4)"],["ofdmsync","Practical OFDM sync (5.5)"]];
+ if(t.tx_antennas>1&&t.rx_antennas>1)return [["mimo","Spatial multiplexing (7.6)"],["simo","Receive diversity (7.1)"],["alamouti","Alamouti transmit diversity (7.4)"],["beamforming","TX beamforming (7.5)"],["csi","Practical receive CSI (7.3)"]];
+ if(t.tx_antennas>1)return [["alamouti","Alamouti transmit diversity (7.4)"],["beamforming","TX beamforming (7.5)"]];
+ if(t.rx_antennas>1)return [["simo","SIMO receive diversity (7.1)"],["spatial","Spatial correlation (7.2)"],["csi","Practical receive CSI (7.3)"],["fading","Flat fading (2.5)"]];
+ if(c.model_detail==="rf_components")return [["rfinteraction","RF front-end interactions (3.7)"],["physical","Physical single-carrier link (2.9)"],["integrated","Integrated baseband (1.8)"]];
+ if(c.model_detail!=="baseband")return [["physical","Physical single-carrier link (2.9)"],["budget","Link budget"],["fading","Flat fading (2.5)"]];
+ return [["integrated","Integrated single-carrier experiment (1.8)"],["framing","Framing (1.1)"],["modulation","Modulation (1.2)"],["pulse","Pulse shaping (1.3)"],["awgn","AWGN (1.4)"],["receiver","Matched filtering (1.5)"],["detection","Detection (1.6)"],["statistics","Statistics (1.7)"]];
+}
+function systemReplayLinks(c,firstOnly=false){
+ return systemReplayTopics(c).slice(0,firstOnly?1:undefined).map(([id,label])=>btn("nav",label,id,"small")).join("");
+}
 function system(){
  const p=prof(),d=draft(),leaf=preview(),c=leaf.configuration,model=diagramModel(leaf),all=[...model.groups.flatMap(g=>g.blocks),...model.support];
  if(!all.some(b=>b.id===state.block))state.block="mapper";
  const b=all.find(b=>b.id===state.block),index=p.steps.findIndex(s=>!Object.hasOwn(d.picks,s.id)),isDone=index<0,ran=runCase(),link=referenceStage(b.id);
- const runText=ran?"Actual Python reference run available":!isDone?"Finish configuration to check reference support":"Design only · no executable reference";
- const selectedRun=ran?`<div class="metric-grid">${tile("Observed BER",measurementText(ran.measurements.ber))}${tile("RMS EVM",measurementText(ran.measurements.evm))}${tile("Measured sample SNR",measurementText(ran.measurements.rx_sample_snr))}</div><p class="muted" style="margin:8px 0">Exact recorded Python result · ${esc(ran.run_id)}. No browser simulation.</p><div class="actions">${btn("open-case","Open recorded reference run","mapper|output:out","primary")}${btn("nav","Compare statistical performance","statistics","small")+btn("nav","Original BPSK reference sweep","performance","small")}</div>`: `<p class="note amber">${isDone?"This valid configuration is planned but has no executed waveform in the current reference suite.":"Complete the guided configuration. A recorded run opens only when its exact scenario ID is matched."} ${isDone?"Only uncoded single-carrier 1 × 1 BPSK, identity propagation, ideal timing and supported noise choices execute in this older reference suite. Use the Integrated laboratory in the experiment catalog for all four currently implemented single-carrier modulations.":""}</p>`;
+ const runText=ran?"Actual Python reference run available":!isDone?"Finish configuration to check reference support":"No exact recorded run for this draft";
+ const selectedRun=ran?`<div class="metric-grid">${tile("Observed BER",measurementText(ran.measurements.ber))}${tile("RMS EVM",measurementText(ran.measurements.evm))}${tile("Measured sample SNR",measurementText(ran.measurements.rx_sample_snr))}</div><p class="muted" style="margin:8px 0">Exact recorded Python result · ${esc(ran.run_id)}. No browser simulation.</p><div class="actions">${btn("open-case","Open recorded reference run","mapper|output:out","primary")}${btn("nav","Compare statistical performance","statistics","small")+btn("nav","Original BPSK reference sweep","performance","small")}</div>`: `<p class="note amber">${isDone?"This valid design has no exact recorded run in the System Builder reference suite.":"Complete the guided configuration. A recorded run opens only when its exact scenario ID is matched."} ${isDone?"Only uncoded single-carrier 1 × 1 BPSK, identity propagation, ideal timing and supported noise choices match that older reference suite.":""}</p>${isDone?`<p>Explore a separate recorded experiment for this topic (not execution of your draft).${c.topology.kind==="ap_users"?" Multiuser allocation and scheduling are not modeled in these single-user replays.":""}</p><div class="actions">${systemReplayLinks(c,true)}</div>`:""}`;
  const steps=p.steps.map((s,i)=>{const o=optFor(p,s.id,d.picks[s.id]);return o?`<div class="history-row"><div><b>${esc(s.label)}</b><small>${esc(o.label)}</small></div>${btn("edit","Change",i,"small")}</div>`:"";}).join("");
  let configBody;
  if(d.mode==="guided"&&!isDone){
@@ -116,7 +214,7 @@ function system(){
   configBody=`<div class="note">Advanced editing uses the same prevalidated choices. Changing an earlier field clears dependent later choices.</div><div class="advanced-grid">${p.steps.map((s,i)=>{const pre=prefix(p,d.picks,i),ready=p.steps.slice(0,i).every(q=>Object.hasOwn(pre,q.id)),opts=s.options.filter(o=>matching(p,{...pre,[s.id]:o.id}).length);return `<div class="field"><label for="adv-${i}">${esc(s.label)}</label><select id="adv-${i}" data-change="advanced" data-index="${i}" ${ready?"":"disabled"}><option value="">Choose…</option>${opts.map(o=>`<option value="${esc(o.id)}" ${d.picks[s.id]===o.id?"selected":""}>${esc(o.label)}</option>`).join("")}</select><small>${esc(s.guide)}</small></div>`}).join("")}</div>`;
  }else configBody=`<h3 id="config-review" tabindex="-1">Configuration complete</h3><p class="muted">All selections resolve to one canonical Python-validated scenario. A matching reference capture, if available, can be opened below.</p>`;
  return `${heading("Choose a communication system","Follow the information from the transmitter to the receiver. Select a block to see its purpose and signal boundaries.",runText,ran?"replay":"")}
- <section class="panel profile-panel">${sel("profile","System",C.profiles.map(x=>({value:x.id,label:x.label})),p.id)}<div class="actions">${btn("scroll","Configure system","config",ran?"":"primary")}${ran?btn("open-case","Inspect recorded run","mapper|output:out","primary"):btn("load-reference","Load BPSK reference","","small")}</div><details class="ux-related"><summary>Related single-carrier topics</summary><div class="actions">${btn("nav","Explore framing","framing","small")} ${btn("nav","Explore modulation","modulation","small")} ${btn("nav","Explore pulse shaping","pulse","small")} ${btn("nav","Explore AWGN","awgn","small")} ${btn("nav","Explore receiver","receiver","small")} ${btn("nav","Explore detection","detection","small")} ${btn("nav","Explore statistics","statistics","small")}</div></details><p class="muted">${esc(p.description)}</p></section>
+ <section class="panel profile-panel">${sel("profile","System",C.profiles.map(x=>({value:x.id,label:x.label})),p.id)}<div class="actions">${btn("scroll","Configure system","config",ran?"":"primary")}${ran?btn("open-case","Inspect recorded run","mapper|output:out","primary"):btn("load-reference","Load BPSK reference","","small")}</div><details class="ux-related"><summary>Related recorded experiments</summary><p>Separate bounded experiments for the current system topic; they do not receive or execute this draft.</p><div class="actions">${systemReplayLinks(c)}</div></details><p class="muted">${esc(p.description)}</p></section>
  <section id="config" tabindex="-1" class="split"><div class="panel"><div class="panel-head"><h2>Configure your system</h2><div class="actions">${btn("mode","Guided","guided",d.mode==="guided"?"primary small":"small",`aria-pressed="${d.mode==="guided"}"`)}${btn("mode","Advanced","advanced",d.mode==="advanced"?"primary small":"small",`aria-pressed="${d.mode==="advanced"}"`)}</div></div>
  ${state.notice?`<div class="note" role="status">${esc(state.notice)}</div>`:""}${configBody}
  <div class="actions" style="margin-top:12px">${btn("defaults","Use preset defaults","","small")}${btn("clear","Start over","","small")}</div>
@@ -128,10 +226,10 @@ function system(){
  <div style="margin-top:12px">${selectedRun}</div>
  </div></section>
  <section class="panel"><div class="panel-head"><h2>End-to-end architecture</h2>${status(ran?"Recorded reference link":isDone?"Validated design snapshot":"Preset / compatible preview",ran?"replay":"")}</div>
- <div class="note">${esc(topologyText(c))} · ${esc(c.frame.modulation)} · ${esc(c.waveform.kind==="ofdm"?"OFDM":"Single carrier")}. ${ran?"Completed reference chain. Select an executed block to inspect the actual input and output, or an ideal/bypassed block to understand its assumption.":"No executed link for this selection yet. The diagram describes planned signal processing."}</div>
+ <div class="note">${esc(topologyText(c))} · ${esc(c.frame.modulation)} · ${esc(c.waveform.kind==="ofdm"?"OFDM":"Single carrier")}. ${ran?"Completed reference chain. Select an executed block to inspect the actual input and output, or an ideal/bypassed block to understand its assumption.":"No exact executed link for this draft. The diagram describes its design; related recorded experiments are separate."}</div>
  <div class="diagram" style="margin-top:12px">${model.groups.map((g,i)=>`${i?'<div class="flow-arrow" aria-hidden="true">→</div>':""}<div class="diagram-group ${g.id}"><div class="group-label">${esc(g.label)}<span>Signal path</span></div>${g.blocks.map((v,j)=>`${j?'<span class="between" aria-hidden="true">↓</span>':""}${blockButton(v)}`).join("")}</div>`).join("")}</div>
  <div class="support"><span>Auxiliary inputs and supporting calculations · not additional serial waveform blocks</span>${model.support.map(blockButton).join("")}</div>
- <div id="block-inspector" tabindex="-1" class="inspector" style="margin-top:14px"><div class="panel-head"><h3>${esc(b.label)}</h3>${status(ran?refBlockStatus(b.id):b.id==="metrics"?"Measurement interface ready":"Planned block",ran&&refBlockStatus(b.id)==="Executed"?"replay":"")}</div><p>${esc(b.desc)}</p><div class="io"><div><b>Input</b>${esc(b.input)}</div><div><b>Output</b>${esc(b.output)}</div></div>${["bits","frame","decode"].includes(b.id)?btn("nav","Open source and framing laboratory","framing","primary"):""} ${["mapper","demapper"].includes(b.id)?btn("nav","Open digital modulation laboratory","modulation","primary"):""} ${["demapper","decode"].includes(b.id)?btn("nav","Open symbol detection and bit recovery laboratory","detection","primary"):""} ${["shape"].includes(b.id)?btn("nav","Open upsampling and pulse shaping laboratory","pulse","primary"):""} ${["matched","sample"].includes(b.id)?btn("nav","Open matched filtering and symbol sampling laboratory","receiver","primary"):""} ${["noise","noise_add"].includes(b.id)?btn("nav","Open AWGN channel laboratory","awgn","primary"):""} ${["channel","csi","equalizer"].includes(b.id)?btn("nav","Open flat fading and known-CSI laboratory","fading","small")+btn("nav","Open multipath laboratory","multipath","small")+btn("nav","Open mobility laboratory","mobility","small"):""} ${ran&&link?btn("open-case","Inspect associated recorded stage",link.join("|"),"small"):b.id==="budget"?btn("nav","Open link budget","budget","small"):b.id==="metrics"?btn("nav","Open statistical performance characterization","statistics","small"):""}</div></section>
+ <div id="block-inspector" tabindex="-1" class="inspector" style="margin-top:14px"><div class="panel-head"><h3>${esc(b.label)}</h3>${status(ran?refBlockStatus(b.id):b.id==="metrics"?"Measurement interface ready":"Planned block",ran&&refBlockStatus(b.id)==="Executed"?"replay":"")}</div><p>${esc(b.desc)}</p><div class="io"><div><b>Input</b>${esc(b.input)}</div><div><b>Output</b>${esc(b.output)}</div></div>${["bits","frame","decode"].includes(b.id)?btn("nav","Open source and framing laboratory","framing","primary"):""} ${["mapper","demapper"].includes(b.id)?btn("nav","Open digital modulation laboratory","modulation","primary"):""} ${["demapper","decode"].includes(b.id)?btn("nav","Open symbol detection and bit recovery laboratory","detection","primary"):""} ${["shape"].includes(b.id)?btn("nav","Open upsampling and pulse shaping laboratory","pulse","primary"):""} ${["matched","sample"].includes(b.id)?btn("nav","Open matched filtering and symbol sampling laboratory","receiver","primary"):""} ${["noise","noise_add"].includes(b.id)?btn("nav","Open AWGN channel laboratory","awgn","primary"):""} ${["channel","csi","equalizer","grid","precoder","ifft","cp","sync","cpremove","fft","spatial"].includes(b.id)?`<p class="muted">Related separate recorded experiments (not this draft):</p><div class="actions">${systemReplayLinks(c)}${c.waveform.kind!=="ofdm"?btn("nav","Multipath (2.6)","multipath","small")+btn("nav","Mobility (2.7)","mobility","small"):""}</div>`:""} ${ran&&link?btn("open-case","Inspect associated recorded stage",link.join("|"),"small"):b.id==="budget"?btn("nav","Open link budget","budget","small"):b.id==="metrics"?btn("nav","Open statistical performance characterization","statistics","small"):""}</div></section>
  <section class="panel"><details class="ux-system-paths"><summary>Explore recorded experiments by subsystem</summary><p>These are existing bounded replay experiments, not automatically coupled to the System Builder draft. Find any workspace from the experiment catalog.</p><section class="panel int-entry"><div><h2>Run a complete single-carrier experiment</h2><p>Follow actual information bits through framing, modulation, TX shaping, AWGN, matched filtering and recovery. Inspect the same frame at each block; compare reliability and engineering trade-offs over many frames.</p></div>${btn("nav","Open integrated laboratory →","integrated","primary")}</section>
  <section class="panel int-entry"><div><h2>Physical single-carrier learning path · Steps 2.1–3.7</h2><p>Inspect actual recorded waveform calibration, propagation, antenna/feed power accounting, physical receiver noise, flat fading, frequency-selective multipath, time-correlated mobility and physical-link coverage. Each opens a bounded replay of executed cases; it is not automatically coupled to the system builder draft.</p><div class="actions"><a href="./phase2/power_calibration.html">2.1 · TX power</a><a href="./phase2/path_loss.html">2.2 · Path loss</a><a href="./phase2/link_budget.html">2.3 · Link budget</a><a href="./phase2/receiver_noise.html">2.4 · Receiver noise &amp; sensitivity</a><a href="#fading">2.5 · Flat fading</a><a href="#multipath">2.6 · Multipath</a><a href="#mobility">2.7 · Mobility</a><a href="#coverage">2.8 · Coverage &amp; performance</a><a href="#physical">2.9 · Complete physical link</a><a href="#dac">3.1 · TX DAC</a><a href="#rf">3.2 · RF conversion and filtering</a><a href="#pa">3.3 · Power amplifier</a><a href="#rxcascade">3.4 · RX cascade and noise figure</a><a href="#rfimpairments">3.5 · IQ, CFO and phase noise</a><a href="#rxadc">3.6 · RX AGC and ADC</a><a href="#rfinteraction">3.7 · RF front-end interactions</a></div></div></section><section class="panel int-entry"><div><h2>OFDM systems · Step 4.1</h2><p>Follow a recorded uncoded OFDM payload through the actual frequency grid, IFFT, cyclic prefix, identity/AWGN channel and FFT decisions. Independent normalized OFDM controls; this replay is not automatically coupled to the system builder draft or physical RF profiles.</p></div>${btn("nav","Open OFDM fundamentals →","ofdm","primary")}</section><section class="panel int-entry"><div><h2>OFDM multipath · Step 4.2</h2><p>Inspect actual serialized convolution, CP sufficiency, channel response, current-symbol ICI and prior-symbol ISI, and raw unequalized FFT decisions. Compare paired recordings with identical useful noise.</p></div>${btn("nav","Open OFDM multipath →","ofdmmultipath","primary")}</section><section class="panel int-entry"><div><h2>OFDM equalization · Step 4.3</h2><p>Compare raw, ZF and MMSE branches of exactly the same received FFT observations. Inspect known channel weights, null flags, noise enhancement, bias, residual interference and actual finite bit errors.</p></div>${btn("nav","Open OFDM equalization →","ofdmequalization","primary")}</section><section class="panel int-entry"><div><h2>OFDM channel estimation · Step 4.4</h2><p>Follow real BPSK pilots through the causal multipath link; compare LS interpolation, an assumed-prior LMMSE estimate and perfect CSI using the same one-tap equalizer and received data.</p></div>${btn("nav","Open OFDM channel estimation →","ofdmchannelestimation","primary")}</section><section class="panel int-entry"><div><h2>OFDM RF impairment interaction · Step 4.5</h2><p>Trace sampled PA nonlinearity, CFO and Wiener phase noise through the actual dense-pilot link and compare paired observed data decisions and coherent interactions.</p></div>${btn("nav","Open OFDM RF impairments →","ofdmrfimpairments","primary")}</section><section class="panel int-entry"><div><h2>Integrated OFDM capstone · Step 4.6</h2><p>Compare independent-burst error counts, confidence intervals, EVM and actual trial 0 trace across controlled channel/CP/RF and SNR settings.</p></div>${btn("nav","Open OFDM capstone →","ofdmcapstone","primary")}</section><section class="panel int-entry"><div><h2>OFDM integer timing synchronization · Step 5.1</h2><p>Compare an unknown burst start, matched-filter peak and earliest significant path, CP-safe timing, actual manual FFT-window offsets and the resulting acquisition and payload outcomes.</p></div>${btn("nav","Open OFDM timing →","ofdmtiming","primary")}</section><section class="panel int-entry"><div><h2>OFDM CFO estimation and correction · Step 5.2</h2><p>Compare repeated-training and CP-based CFO estimates, their distinct ambiguity ranges, residual carrier offset, ICI and actual payload decisions against known-CFO and uncorrected receivers.</p></div>${btn("nav","Open OFDM CFO →","ofdmcfo","primary")}</section><section class="panel int-entry"><div><h2>OFDM fractional timing and sampling clock offset · Step 5.3</h2><p>Explore irregular sampling, fractional timing and accumulated clock drift. Compare a pair of known training anchors, timing-only correction, affine sample-rate compensation and the resulting payload decisions.</p></div>${btn("nav","Open OFDM clock sync →","ofdmclock","primary")}</section><section class="panel int-entry"><div><h2>OFDM combined acquisition and pilot tracking · Step 5.4</h2><p>Explore actual joint arrival/CFO acquisition, threshold trade-offs, fractional clock drift, pilot phase and causal timing feedback on the same received burst.</p></div>${btn("nav","Open OFDM acquisition + tracking →","ofdmacquisition","primary")}</section><section class="panel int-entry"><div><h2>OFDM practical synchronization capstone · Step 5.5</h2><p>Follow actual framed application bits through the validated acquisition, tracking, and CRC-gated delivery chain.</p></div>${btn("nav","Open OFDM practical sync capstone →","ofdmsync","primary")}</section><section class="panel int-entry"><div><h2>CRC and linear block codes · Step 6.1</h2><p>Follow actual CRC-protected information through systematic Hamming and extended Hamming codeword decisions, and compare reliable application delivery at equal source energy.</p></div>${btn("nav","Open CRC and block codes →","blockcoding","primary")}</section><section class="panel int-entry"><div><h2>Convolutional coding and Viterbi · Step 6.2</h2><p>Explore actual encoder memory, puncturing, trellis metrics, survivor paths and CRC-protected delivery.</p></div>${btn("nav","Open convolutional coding and Viterbi →","convolutional","primary")}</section><section class="panel int-entry"><div><h2>Soft-decision Viterbi and LLRs · Step 6.3</h2><p>Compare hard, full-resolution soft and quantized soft decoding on the same noisy coded frames, including actual LLRs and survivor paths.</p></div>${btn("nav","Open soft-decision Viterbi and LLRs →","softviterbi","primary")}</section><section class="panel int-entry"><div><h2>Interleaving and burst-error resilience · Step 6.4</h2><p>Compare reversible interleaving depths on the same stationary burst-noise channel, inspecting actual reordered indices, channel states and soft-decoder results.</p></div>${btn("nav","Open interleaving and burst-error resilience →","interleaving","primary")}</section><section class="panel int-entry"><div><h2>LDPC coding and iterative decoding · Step 6.5</h2><p>Inspect actual sparse parity checks, Tanner graph messages and paired sum-product / normalized min-sum decoding under matched noise.</p></div>${btn("nav","Open LDPC coding and iterative decoding →","ldpc","primary")}</section><section class="panel int-entry"><div><h2>Polar coding and decoding · Step 6.6</h2><p>Inspect the actual polar transform, frozen positions and matched SC / CRC-aided list search, including saved branch metrics and final CRC candidates.</p></div>${btn("nav","Open Polar coding and decoding →","polar","primary")}</section><section class="panel int-entry"><div><h2>Coded OFDM and adaptive MCS · Step 6.7</h2><p>Follow actual coded OFDM frames through practical acquisition, pilot channel estimation, soft-decoding and CRC delivery; compare fixed and causal adaptive modulation and coding at common resources.</p></div>${btn("nav","Open Coded OFDM and adaptive MCS →","codedofdm","primary")}</section><section class="panel int-entry"><div><h2>SIMO and receive diversity · Step 7.1</h2><p>Inspect one actual transmitted waveform at one, two or four receive antennas under unity or independent Rayleigh fading. Compare SISO, SC, EGC and MRC on the same observations, through matched filtering, coherent combining, bit recovery and CRC.</p></div>${btn("nav","Open SIMO and receive diversity →","simo","primary")}</section><section class="panel int-entry"><div><h2>Spatial correlation and antenna arrays · Step 7.2</h2><p>Compare actual correlated SIMO waveforms for exponential covariance and normalized uniform linear array geometry. Inspect target and empirical matrices, effective spatial rank, ideal array-factor diagnostics and paired receiver performance.</p></div>${btn("nav","Open spatial correlation and antenna arrays →","spatial","primary")}</section><section class="panel int-entry"><div><h2>Practical CSI and antenna selection · Step 7.3</h2><p>Compare pilot-derived receive CSI, selected receive ports, combining and actual recovery with matched oracle comparators and training overhead.</p></div>${btn("nav","Open practical CSI and antenna selection →","csi","primary")}</section><section class="panel int-entry"><div><h2>MISO transmit diversity and Alamouti · Step 7.4</h2><p>Compare actual two-transmitter space-time coding and receive diversity at equal nominal total transmitted symbol energy and packet duration.</p></div>${btn("nav","Open MISO transmit diversity and Alamouti →","alamouti","primary")}</section><section class="panel int-entry"><div><h2>Single-user beamforming and TX selection · Step 7.5</h2><p>Compare actual fixed-antenna transmission, TX selection, equal-gain transmission and maximum-ratio transmission at the same total nominal energy and packet duration.</p></div>${btn("nav","Open single-user beamforming and TX selection →","beamforming","primary")}</section><section class="panel int-entry"><div><h2>Single-user MIMO spatial multiplexing · Step 7.6</h2><p>Inspect actual one-, two- and four-stream transmissions through the four-receiver spatial channel, comparing ZF and MMSE detection, rank, conditioning, reliability and aggregate goodput under a common total nominal transmit-energy budget.</p></div>${btn("nav","Open single-user MIMO spatial multiplexing →","mimo","primary")}</section><section class="panel int-entry"><div><h2>Practical MIMO-OFDM · Step 7.7</h2><p>Follow actual multi-antenna OFDM transmission through per-link multipath, cyclic prefixes, orthogonal pilot training, channel estimation and per-subcarrier spatial detection. Compare reliability and payload goodput including training and guard resources.</p></div>${btn("nav","Open practical MIMO-OFDM →","mimoofdm","primary")}</section></details></section>`;
 }
@@ -1274,15 +1372,15 @@ function intHasGoodputCI(key){return key==="goodput_bps"||key==="spectral_goodpu
 function intGoodputCI(p,key,b){const m=p.engineering.methods[b],scale=key==="goodput_bps"?1e6:p.engineering.nominal_bandwidth_hz;return {lo:m.goodput_lower_bps/scale,hi:m.goodput_upper_bps/scale};}
 function intPickControls(){
  const fields=[
- ["profile","1. Waveform design",intProfiles.map(p=>({value:p.id,label:p.label})),"Try the matched baseline first, then change exactly one design variable: roll-off, timing or payload length."],
- ["mod","2. Modulation",INT.config.modulations.map(m=>({value:m,label:m})),"Choose bits per symbol: BPSK 1, QPSK 2, 16-QAM 4, 64-QAM 6. At fixed Es/N₀, higher order usually needs more SNR."],
- ["db","3. Channel Es/N₀",INT.config.esn0_db.map(db=>({value:String(db),label:db+" dB"})),"Controls the nominal complex AWGN variance 10^(−Es/N₀/10). This is symbol-energy SNR, not sample SNR or RF power."],
- ["branch","4. Receiver decision",Object.entries(intMethods).map(([value,label])=>({value,label})),"The received samples are unchanged by this choice. Exact and max-log signs use an uncoded bitwise likelihood model; no FEC."]
+ ["profile","1. Waveform design",intProfiles.map(p=>({value:p.id,label:p.label})),`Start with Reference link (correct timing). RRC means root-raised-cosine pulse shaping; roll-off controls bandwidth. A new profile changes the configured design factor but also selects a different random frame. <a href="learning/guides/step-1-3.html">Pulse-shaping guide</a>.`],
+ ["mod","2. Modulation",INT.config.modulations.map(m=>({value:m,label:m})),`Start with QPSK: two bits choose one point in the I/Q plane (I = real, Q = imaginary). BPSK carries 1, QPSK 2, 16-QAM 4, 64-QAM 6 bits per symbol. At equal Es/N₀, more points are usually harder to distinguish. <a href="learning/guides/step-1-2.html">Mapping guide</a>.`],
+ ["db","3. Channel Es/N₀",INT.config.esn0_db.map(db=>({value:String(db),label:db+" dB"})),`Start at 8 dB. SNR compares signal energy with noise; higher Es/N₀ means less noise relative to the symbol energy. Nominal complex AWGN variance is 10^(−Es/N₀/10), not sample-plane SNR or RF power. <a href="learning/guides/step-1-4.html">Noise guide</a>.`],
+ ["branch","4. Receiver decision",Object.entries(intMethods).map(([value,label])=>({value,label})),`Start with Hard symbol ML: choose the nearest constellation point. Exact and max-log LLR signs instead compare bit likelihoods; all use the same received samples. CRC (cyclic redundancy check) adds check bits to detect corruption; no forward error correction (FEC) is used. <a href="learning/guides/step-1-6.html">Detection guide</a>.`]
  ];
  return '<div class="int-fields">'+fields.map(([key,label,opts,note],i)=>{
    if(i>0&&!Object.hasOwn(state.intPicks,fields[i-1][0]))return "";
    const cur=state.intPicks[key]||"";
-   return '<div class="int-field">'+sel("int-"+key,label,[{value:"",label:"Choose…"},...opts],cur)+'<details class="int-help"><summary>How to choose</summary><div class="detail-body"><p>'+esc(note)+'</p></div></details></div>';
+   return '<div class="int-field">'+sel("int-"+key,label,[{value:"",label:"Choose…"},...opts],cur)+'<details class="int-help"><summary>How to choose</summary><div class="detail-body"><p>'+note+'</p></div></details></div>';
  }).join("")+'</div>';
 }
 function intOverview(p){
@@ -1305,6 +1403,23 @@ function intSymbolDetails(p){
  (["sample","detect"].includes(state.intStage)?'<div><small>Observed IQ · raw sample index '+idx+'</small><b id="int-symbol-observed">'+esc(intPair(t.sampled[i]))+'</b></div>':"")+
  (state.intStage==="detect"?'<div><small>Estimated group · '+esc(intMethods[state.intPicks.branch])+'</small><div class="int-bitline" id="int-symbol-rx">'+intBits(rx,tx)+'</div></div>':"")+'</div></div>';
 }
+function intSymbolLineage(p){
+ const t=p.trace,j=intChosenSym(p),L=p.config.samples_per_symbol,imp=j*L,txEnd=imp+t.tx_taps.length-1,txCenter=imp+(t.tx_taps.length-1)/2,decision=t.sample_indices[j];
+ const cascadeEnd=imp+t.cascade.length-1,mfCenter=imp+(t.cascade.length-1)/2,rxLo=Math.max(0,decision-(t.rx_taps.length-1)),rxHi=Math.min(decision,t.rx.length-1);
+ const mul=(h,x)=>x.map(v=>v*h),part=(taps,n)=>mul(taps[n-imp]??0,t.tx_symbols[j]);
+ return {imp,txEnd,txCenter,decision,cascadeEnd,mfCenter,rxLo,rxHi,part};
+}
+function intLineageDetail(p,stage){
+ const t=p.trace,j=intChosenSym(p),z=intSymbolLineage(p),L=p.config.samples_per_symbol;
+ if(stage==="shape"||stage==="awgn"){
+  const i=z.txCenter,one=z.part(t.tx_taps,i),sum=t.tx[i],others=sum.map((v,c)=>v-one[c]),count=t.tx_symbols.filter((_,k)=>i>=k*L&&i<k*L+t.tx_taps.length).length;
+  const tiles=[["Selected pulse support",z.imp+"–"+z.txEnd],["TX pulse center sample",i],["Selected pulse IQ at center",intPair(one)],["Other pulses summed IQ",intPair(others)],["Actual clean TX IQ at center",intPair(sum)]];
+  if(stage==="awgn")tiles.push(["Actual added noise IQ at center",intPair(t.noise[i])],["Actual received IQ at center",intPair(t.rx[i])]);
+  return '<div class="metric-grid">'+tiles.map(x=>tile(...x)).join("")+'</div><p class="muted">Selected pulse = a[j]h[n−jL], calculated from this recorded symbol and the saved TX taps. At its center '+count+' stored symbol pulses have overlapping support (including the selected symbol). Their sum is the actual clean TX waveform; '+(stage==="awgn"?"noise is added once to the entire waveform, not separately to one symbol. This TX-center sample is not the later decision sample.":"the plotted selected contribution is not an isolated transmission.")+' See <a href="learning/guides/step-1-3.html">Step 1.3 pulse overlap</a>.</p>';
+ }
+ const n=z.decision,one=z.part(t.cascade,n),clean=t.clean_filtered[n],others=clean.map((v,c)=>v-one[c]);
+ return '<div class="metric-grid">'+[["Selected cascade support",z.imp+"–"+z.cascadeEnd],["Aligned cascade center",z.mfCenter],["Actual raw decision index",n],["RX input support for this decision",z.rxLo+"–"+z.rxHi],["Selected symbol contribution IQ",intPair(one)],["Other symbols summed IQ",intPair(others)],["Actual clean filtered IQ",intPair(clean)],["Actual filtered noise IQ",intPair(t.filtered_noise[n])],["Actual noisy raw IQ",intPair(t.filtered[n])]].map(x=>tile(...x)).join("")+'</div><p class="muted">The stored cascade is h * h_rx. Its shifted pulse gives the selected symbol contribution at the actual decision index; the clean response also contains other symbols. The RX FIR uses all stored received samples '+z.rxLo+'–'+z.rxHi+' at this decision (zeros outside the recorded input). The raw sample sums all their weighted noisy contributions. The selected symbol is a reference, not one sample traveling through the chain. <a href="learning/guides/step-1-5.html">Step 1.5 matched-filter and sampling guide</a>.</p>';
+}
 function intTraceDetail(p){
  const s=intStages.find(x=>x.id===state.intStage),t=p.trace,e=p.engineering,c=p.config,m=t.branches[state.intPicks.branch],r=m.parse,j=intChosenSym(p);
  let body="";
@@ -1316,13 +1431,13 @@ function intTraceDetail(p){
    case "map":
      body=intSymbolDetails(p)+'<p class="muted">Reference points and actual transmitted symbols are both plotted. Repeated point locations overlap; select a symbol to inspect its exact group.</p>';break;
    case "up":
-     body=intSymbolDetails(p)+'<p class="muted">L = '+c.samples_per_symbol+'; input symbol '+j+' occurs at sample '+(j*c.samples_per_symbol)+'. Full zero-inserted vector length '+t.upsampled.length+'.</p>';break;
+     body=intSymbolDetails(p)+'<p class="muted">L = '+c.samples_per_symbol+'; input symbol '+j+' occurs at sample '+(j*c.samples_per_symbol)+'. Only between-symbol zeros are stored: (N−1)L+1 = ('+t.tx_symbols.length+'−1)×'+c.samples_per_symbol+'+1 = '+t.upsampled.length+' samples, with no extra trailing zero entries.</p>';break;
    case "shape":
-     body=intSymbolDetails(p)+'<div class="metric-grid">'+tile("Roll-off α",intTxt(c.rolloff))+tile("TX FIR length",t.tx_taps.length+" samples")+tile("TX group delay",(t.tx_taps.length-1)/2+" samples")+tile("TX record",intTxt(e.burst_duration_s*1e6)+" µs")+'</div><p class="muted">First-frame sampled-envelope PAPR (not changed by channel SNR): '+intTxt(e.first_frame_papr_db)+' dB. Nominal (not measured) RRC bandwidth: '+intTxt(e.nominal_bandwidth_hz/1e6)+' MHz.</p>';break;
+     body=intSymbolDetails(p)+'<div class="metric-grid">'+tile("Roll-off α",intTxt(c.rolloff))+tile("TX FIR length",t.tx_taps.length+" samples")+tile("TX group delay",(t.tx_taps.length-1)/2+" samples")+tile("TX record",intTxt(e.burst_duration_s*1e6)+" µs")+'</div><p class="muted">First-frame sampled-envelope PAPR (one TX frame): '+intTxt(e.first_frame_papr_db)+' dB. TX PAPR is independent of channel noise for a fixed TX waveform; it can change between independently seeded records. Nominal (not measured) RRC bandwidth: '+intTxt(e.nominal_bandwidth_hz/1e6)+' MHz.</p>'+intLineageDetail(p,s.id);break;
    case "awgn":
-     body='<div class="metric-grid">'+tile("Target Es/N₀",p.esn0_db+" dB")+tile("Mapped Eb/N₀",intTxt(p.statistics.mapped_ebn0_db)+" dB")+tile("Noise complex variance",intTxt(p.statistics.noise_variance))+'</div><p class="muted">Actual r[n] = x[n] + w[n]. Noise variance is the configured complex-sample variance, not an assertion that the finite sample average is exactly that value.</p>';break;
+     body=intSymbolDetails(p)+'<div class="metric-grid">'+tile("Target Es/N₀",p.esn0_db+" dB")+tile("Mapped Eb/N₀",intTxt(p.statistics.mapped_ebn0_db)+" dB")+tile("Noise complex variance",intTxt(p.statistics.noise_variance))+'</div><p class="muted">Actual r[n] = x[n] + w[n]. Noise variance is the configured complex-sample variance, not an assertion that the finite sample average is exactly that value.</p>'+intLineageDetail(p,s.id);break;
    case "filter":
-     body='<div class="metric-grid">'+tile("RX FIR length",t.rx_taps.length+" samples")+tile("RX record",t.filtered.length+" samples")+tile("Timing offset",c.timing_offset+" samples")+'</div><p class="muted">Filtered received, filtered clean and filtered disturbance share the same raw causal sample index.</p>';break;
+     body=intSymbolDetails(p)+'<div class="metric-grid">'+tile("RX FIR length",t.rx_taps.length+" samples")+tile("RX record",t.filtered.length+" samples")+tile("Timing offset",c.timing_offset+" samples")+'</div><p class="muted">Filtered received, filtered clean and filtered disturbance share the same raw causal sample index.</p>'+intLineageDetail(p,s.id);break;
    case "sample":
      body=intSymbolDetails(p)+'<div class="metric-grid">'+tile("L",c.samples_per_symbol+" samples/symbol")+tile("Imposed q",c.timing_offset+" samples")+tile("Selected raw index",t.sample_indices[j])+tile("Nominal aligned gain",intTxt(t.diagnostics.aligned_gain))+tile("Raw sample IQ",intPair(t.raw_sampled[j]))+'</div><p class="muted">The timing view marks raw decision indices directly on filtered samples. The constellation view uses gain-corrected values y[j] = z[2d + jL + q]/G₀. No fitted gain or phase correction.</p>';break;
    case "detect":
@@ -1358,7 +1473,7 @@ function intMetricDetail(p){
  const gp=intHasGoodputCI(key)?intGoodputCI(p,key,branch):null;
  const desc=def[1]==="rate"?
  '<div class="metric-grid"><div class="metric-tile" id="int-metric-value" data-value="'+v.estimate+'" data-errors="'+v.errors+'" data-trials="'+v.trials+'"><span>Observed '+esc(def[0])+'</span><b>'+intTxt(v.estimate)+'</b></div>'+tile("Error count",v.errors+" / "+v.trials)+tile("95% pointwise interval",intTxt(v.lower)+" – "+intTxt(v.upper))+(v.zero_error_upper!==null?tile("Zero-event upper bound",intTxt(v.zero_error_upper)):"")+tile("Independent frames",v.clusters)+'</div><p class="muted">'+esc(v.interval_method)+'</p>':
- '<div class="metric-grid"><div class="metric-tile" id="int-metric-value" data-value="'+v+'"><span>'+esc(def[0])+'</span><b>'+intFmtMetric(key,v)+'</b></div>'+tile("Independent frames",p.statistics.frames)+(key==="evm"?tile("Error energy",intTxt(p.statistics.energy.error_squared))+tile("Reference energy",intTxt(p.statistics.energy.reference_squared)):"")+(gp?tile("95% scaled Wilson interval",intTxt(gp.lo)+" – "+intTxt(gp.hi)):"")+'</div>';
+ '<div class="metric-grid"><div class="metric-tile" id="int-metric-value" data-value="'+v+'"><span>'+esc(def[0])+'</span><b>'+intFmtMetric(key,v)+'</b></div>'+(key==="first_frame_papr_db"?tile("TX frames contributing to PAPR","1")+tile("Independent frames in cohort",p.statistics.frames):tile("Independent frames",p.statistics.frames))+(key==="evm"?tile("Error energy",intTxt(p.statistics.energy.error_squared))+tile("Reference energy",intTxt(p.statistics.energy.reference_squared)):"")+(gp?tile("95% scaled Wilson interval",intTxt(gp.lo)+" – "+intTxt(gp.hi)):"")+'</div>';
  return '<div class="int-metric-detail"><h3>Selected recorded point</h3>'+desc+'<div class="summary-kv">'+kv("Configuration",intProfileLabel(p.profile_id)+" · "+p.modulation)+kv("Symbol SNR",p.esn0_db+" dB")+kv("Mapped Eb/N₀",intTxt(p.statistics.mapped_ebn0_db)+" dB")+kv("Payload Eb/N₀ (includes overhead)",intTxt(p.statistics.payload_ebn0_db)+" dB")+kv("Correct accepted payloads",e.methods[branch].correct_accepted_frames+" / "+p.statistics.frames)+'</div></div>';
 }
 function intMetricTable(p){
@@ -1388,8 +1503,8 @@ function intMetrics(p){
 function integratedView(){
  const p=intPoint(),ready=p&&state.intPicks.branch;
  return heading("Integrated single-carrier laboratory","Choose a design, follow one real frame from source to receiver, then compare the measured performance of many attempted frames.","Step 1.8 · recorded Python","replay")+
- '<section class="panel int-config"><div class="panel-head"><h2>Configure the experiment</h2>'+btn("int-reset","Start guided setup","","small")+'</div><p>One antenna at each end, uncoded normalized baseband. Select the saved cases below; Python supports additional validated settings and trial budgets.</p>'+intPickControls()+
- (state.intPicks.profile?'<p class="note">'+esc(intProfiles.find(v=>v.id===state.intPicks.profile)?.description||"")+'</p>':"")+
+ '<section class="panel int-config"><div class="panel-head"><h2>Configure the experiment</h2>'+btn("int-reset","Start guided setup","","small")+'</div><p>One antenna at each end, uncoded normalized baseband. New to the chain? Start with Reference link, QPSK, 8 dB and hard decisions. Learn the <a href="learning/guides/step-1-2.html">I/Q mapping basics</a> first if needed. Select the saved cases below; the private Python engine supports additional validated settings and trial budgets.</p>'+intPickControls()+
+ (state.intPicks.profile?'<p class="note">'+esc((intProfiles.find(v=>v.id===state.intPicks.profile)?.description||"").replace("Only ","Configured change only: ").replace("changes by","shifts by").replace("increases to","is increased to"))+' Each profile/modulation/SNR point uses a different saved random source and noise stream. Compare cohorts, not individual frame differences; only detector choices within one point reuse the same waveform.'+'</p>':"")+
  (ready?intOverview(p):'<p class="note">Complete the remaining choice to open a consistent recorded frame and its performance cohort.</p>')+'</section>'+
  (ready?'<section class="panel int-mode"><div class="actions">'+btn("int-pane","Trace one frame","trace",state.intPane==="trace"?"primary":"",'aria-pressed="'+(state.intPane==="trace")+'"')+btn("int-pane","Compare performance","metrics",state.intPane==="metrics"?"primary":"",'aria-pressed="'+(state.intPane==="metrics")+'"')+'</div></section>'+
  (state.intPane==="trace"?'<section class="panel"><h2>Actual end-to-end signal path</h2><p class="muted">Select a block to see its actual input/output relationship and the signal at that point. This is the first attempted frame of the selected Monte Carlo cohort, not a separately selected illustration.</p>'+intDiagram()+intTraceDetail(p)+'</section>':intMetrics(p))+
@@ -1403,14 +1518,15 @@ function intTraceSpec(p){
  const bits=(title,sets)=>({title,xLabel:"Bit index",yLabel:"Bit value",mode:"numeric",bounds:{ymin:-.15,ymax:1.15},series:sets});
  const sample=(title,sets)=>({title,xLabel:"Causal sample index (Fs = "+intTxt(e.sample_rate_hz/1e6)+" MHz)",yLabel:(c?"Q":"I")+" · normalized amplitude",mode:"numeric",series:sets});
  const txFocus=iq("Selected TX reference",[t.tx_symbols[j]],"#125e8a",{pointStyle:"ring",markerRadius:9});
+ const z=intSymbolLineage(p),contribution=(taps,name)=>({name,color:"#b15227",points:taps.map((_,i)=>({x:z.imp+i,y:z.part(taps,z.imp+i)[c],label:"Symbol "+j+" contribution at sample "+(z.imp+i)})),dash:true,showMarkers:false}),focus=(a,i,name)=>({name,color:"#182f55",points:[{x:i,y:a[i][c],label:"Sample "+i}],connect:false,pointStyle:"ring",markerRadius:8});
  switch(state.intStage){
  case "source":return bits("Information source · exact payload",[series("Payload bits",t.payload_bits,"#175f9c",{stems:true,connect:false})]);
  case "frame":return bits("Framed bits, including header, CRC and padding",[series("Frame bits",t.frame_bits,"#175f9c",{stems:true,connect:false})]);
  case "map":return iqSpec("Reference constellation and transmitted symbols",[iq("Constellation points",t.constellation.points,"#657b8a",{pointStyle:"ring",markerRadius:5}),iq("Actual TX symbols",t.tx_symbols,"#1c73b4",{markerRadius:3.8}),txFocus]);
  case "up":return sample("Zero insertion · "+p.config.samples_per_symbol+" samples per symbol",[series("Upsampled",t.upsampled,"#1c73b4",{stems:true,connect:false}),{name:"Selected impulse",color:"#b15227",points:[{x:j*p.config.samples_per_symbol,y:t.upsampled[j*p.config.samples_per_symbol][c]}],connect:false,pointStyle:"ring",markerRadius:8}]);
- case "shape":return sample("Pulse-shaped TX record · full finite convolution",[series("RRC-shaped TX",t.tx,"#167d89",{showMarkers:false})]);
- case "awgn":return sample("Identity propagation + complex AWGN",[series("TX desired",t.tx,"#64748b",{showMarkers:false}),series("Noise samples",t.noise,"#a76435",{showMarkers:false}),series("Received",t.rx,"#1c73b4",{showMarkers:false})]);
- case "filter":return sample("Raw matched-filter output",[series("Clean filtered",t.clean_filtered,"#64748b",{showMarkers:false}),series("Filtered noise",t.filtered_noise,"#a76435",{showMarkers:false}),series("Filtered received",t.filtered,"#167d89",{showMarkers:false})]);
+ case "shape":return sample("Pulse-shaped TX record · full finite convolution",[series("RRC-shaped TX",t.tx,"#167d89",{showMarkers:false}),contribution(t.tx_taps,"Selected pulse contribution"),focus(t.tx,z.txCenter,"Clean TX at pulse center")]);
+ case "awgn":return sample("Identity propagation + complex AWGN",[series("TX desired",t.tx,"#64748b",{showMarkers:false}),series("Noise samples",t.noise,"#a76435",{showMarkers:false}),series("Received",t.rx,"#1c73b4",{showMarkers:false}),contribution(t.tx_taps,"Selected clean pulse contribution"),focus(t.rx,z.txCenter,"Received at TX pulse center")]);
+ case "filter":return sample("Raw matched-filter output",[series("Clean filtered",t.clean_filtered,"#64748b",{showMarkers:false}),series("Filtered noise",t.filtered_noise,"#a76435",{showMarkers:false}),series("Filtered received",t.filtered,"#167d89",{showMarkers:false}),contribution(t.cascade,"Selected clean cascade contribution"),focus(t.filtered,z.decision,"Actual selected raw decision")]);
  case "sample":return state.intSampleView==="timing"?sample("Receiver decision instants on the actual raw filtered record",[series("Filtered received",t.filtered,"#167d89",{showMarkers:false}),{name:"Decision instants",color:"#b15227",connect:false,points:t.sample_indices.map((idx,i)=>({x:idx,y:t.filtered[idx][c],label:"Symbol "+i})),markerRadius:4.5},{name:"Selected sample",color:"#182f55",connect:false,points:[{x:t.sample_indices[j],y:t.filtered[t.sample_indices[j]][c]}],pointStyle:"ring",markerRadius:9}]):iqSpec("Actual sampled observations vs TX references",[iq("TX reference",t.tx_symbols,"#657b8a",{pointStyle:"ring",markerRadius:5}),iq("Actual observed",t.sampled,"#167d89",{markerRadius:4}),txFocus,iq("Selected observed",[t.sampled[j]],"#b15227",{pointStyle:"ring",markerRadius:8})]);
  case "detect":return bits("Transmitted and recovered mapped frame bits",[series("TX reference",t.frame_bits,"#64748b",{pointStyle:"ring",markerRadius:5,connect:false}),series("Estimated bits",b.bits,"#167d89",{connect:false,markerRadius:3.2}),{name:"Incorrect decisions",color:"#b15227",points:b.bits.flatMap((v,i)=>v===t.frame_bits[i]?[]:[{x:i,y:v}]),connect:false,pointStyle:"ring",markerRadius:7}]);
  case "parse":return bits("Source vs parsed candidate payload",[series("Information source",t.payload_bits,"#64748b",{connect:false,pointStyle:"ring",markerRadius:5}),series("Candidate (not necessarily delivered)",b.parse.candidate_payload||[],"#167d89",{connect:false,markerRadius:3.4}),{name:"Incorrect candidate bits",color:"#b15227",points:(b.parse.candidate_payload||[]).flatMap((v,i)=>v===t.payload_bits[i]?[]:[{x:i,y:v}]),connect:false,pointStyle:"ring",markerRadius:7}]);
@@ -1424,7 +1540,10 @@ function intMetricSpec(p){
  return {x,y:v.estimate,label:v.errors+" / "+v.trials, ...(state.intCI?{lo:log&&v.lower===0?null:v.lower,hi:v.upper}:{})};
  })}));
  const spec={title:def[0]+" versus "+intXLabel(),xLabel:intXLabel(),yLabel:def[0]+(rate?" / upper limit":""),mode:log?"log":"numeric",series};
- if(rate&&!log)spec.bounds={ymin:0,ymax:1.04};
+ if(rate){
+  spec.caption="Zero observed events: triangles mark a conservative one-sided 95% upper limit based on "+p.statistics.frames+" independent frames, not a measured error rate. A triangle can lie above a smaller positive measured BER or other event rate.";
+  if(!log)spec.bounds={ymin:0,ymax:1.04};
+ }
  return spec;
 }
 function mountIntegratedPlot(){
@@ -8807,7 +8926,7 @@ function mcsAcqSpec(r){const a=r.acquisition??{},f=mcsF(),local=Array.isArray(a.
 function mcsAcquisitionPanel(r){const a=r.acquisition??{},f=mcsF(),opts=[["bank","Coarse timing / CFO hypothesis bank"],...(a.local_candidates?.length?[["local","Local timing refinement"]]:[])];if(!opts.some(x=>x[0]===f.acqView))f.acqView="bank";return '<section class="panel"><div class="panel-head"><h2>Practical acquisition and timing search</h2>'+status("Actual receiver search","replay")+'</div><div class="int-fields">'+mcsSel("acqView","Acquisition chart",opts,f.acqView)+'</div><div class="plot-shell" id="mcs-acq-plot"></div><p>Receiver searches actual full-training matched scores over timing and CFO candidates, gates on the fixed threshold, then estimates fractional CFO from the repeated short training and refines timing locally if the gate passes. No true arrival, CFO, channel response or nominal simulated noise variance is supplied to these receiver operations.</p></section>';}
 function mcsRepresentativePanel(p,r){const z=r.metrics??{},c=r.config??{},a=r.acquisition??{},raw=r.raw??{},slot=p.config.representative_slot,q=mcsLedger(p).find(x=>x.slot===slot)??{},details=[ ["Representative MCS",mcsShortLabel(q.mcs??c.mcs??"")],["Slot",slot],["Acquisition detected",q.detected?"Yes":"No"],["Receiver locked",q.locked?"Yes":"No"],["Decoder available",q.decoded?"Yes":"No"],["CRC",q.decoded?(q.crc_accepted?"Pass":"Reject"):"Not decoded"],["Payload errors",q.payload_errors==null?"Unavailable":q.payload_errors],["Correct delivered bits",q.delivered_bits??0],["Coarse timing",mcsN(q.q_coarse,"samples")],["Refined timing",mcsN(q.q_refined,"samples")],["Estimated normalized CFO",mcsN(q.epsilon_hat_rx)],["Pilot fit valid count",mcsN(q.fit_valid_count)],["RX quality proxy",mcsN(q.feedback_quality_db,"dB")]];return '<section class="panel"><div class="panel-head"><h2>Actual representative slot '+slot+'</h2>'+status(q.locked?"Receiver trace available":"Acquisition / lock outcome","replay")+'</div><p>Same actual slot from the matching policy and cohort. This is a single received realization, not a mean waveform or an estimate of PER.</p><div class="metric-grid">'+details.map(x=>tile(...x)).join("")+'</div>'+(!q.decoded?'<p class="note">No decoder output is available for this slot. Inspect the recorded transmitter, channel and acquisition arrays; downstream ports are not fabricated.</p>':'')+'<details><summary>Exact representative receiver and acquisition metrics</summary><div class="detail-body"><div class="data-table"><table><thead><tr><th>Field</th><th>Recorded value</th></tr></thead><tbody>'+[...Object.entries(a),...Object.entries(z)].filter(([,v])=>v===null||["number","string","boolean"].includes(typeof v)).map(([k,v])=>'<tr><th scope="row">'+esc(mcsName(k))+'</th><td>'+esc(mcsExact(v))+'</td></tr>').join("")+'</tbody></table></div></div></details></section>';}
 function mcsTracePanel(p,r){const f=mcsF(),st=mcsStages(r),s=mcsStage(r);if(!s)return '<section class="panel"><h2>Recorded signal trace</h2><p>No available stage arrays in this representative.</p></section>';const port=mcsPort(r,s),q=mcsRows(r,port.key),chart=mcsChart(r,port),offset=Math.min(Math.max(0,f.tableOffset),Math.max(0,Math.floor((q.rows.length-1)/128)*128)),shown=q.rows.slice(offset,offset+128);return '<section class="panel"><div class="panel-head"><h2>Connected coded-OFDM signal chain</h2>'+status("Actual representative arrays","replay")+'</div><p>Click a physical or coding stage. Its available ports are recorded arrays from this same slot, not idealized substitutes. Coding dependencies, the IFFT and channel convolution are many-to-many. Disabled stages have no available record for this outcome.</p><div class="int-diagram">'+["tx","ch","rx"].map((g,i)=>(i?'<span class="int-diagram-arrow" aria-hidden="true">→</span>':"")+'<div class="int-diagram-group '+g+'"><strong>'+({tx:"Transmitter · coding / OFDM",ch:"Channel · waveform",rx:"Receiver · acquisition / CSI / soft decoder"})[g]+'</strong>'+st.filter(v=>v.group===g).map((v,j)=>(j?'<span class="int-inner-arrow" aria-hidden="true">↓</span>':"")+btn("mcs-stage",v.label,v.id,"int-block",'aria-pressed="'+(v.id===f.stage)+'"'+(!mcsPorts(r,v).length?' disabled aria-disabled="true"':""))).join("")+'</div>').join("")+'</div></section><section class="panel int-inspector" id="mcs-inspector" tabindex="-1" data-stage="'+esc(s.id)+'"><div class="panel-head"><h2>'+esc(s.label)+'</h2>'+status("Actual representative","replay")+'</div><p>'+esc(s.operation)+'</p><div class="int-chart-header">'+sel("mcs-port","Stage array",mcsPorts(r,s).map(x=>({value:x.id,label:x.label})),port.id)+mcsSel("chart","Chart",mcsCharts(r,port),chart)+(q.sliceCount>1?mcsSel("slice",mcsName(q.axes[0]??"Array slice"),Array.from({length:q.sliceCount},(_,i)=>[i,String(i)]),q.sliceIndex):"")+'</div><div class="plot-shell" id="mcs-trace-plot"></div><details id="mcs-values"><summary>Exact values and array contract</summary><div class="detail-body"><div class="summary-kv">'+kv("Array",port.label)+kv("Stored shape",q.shape.join(" × "))+kv("Axes",q.axes.map(mcsName).join(" · "))+kv("Units",q.units)+kv("Domain",mcsName(q.domain))+kv("Rate / clock",Number.isFinite(mcsMeta(r,port.key).sample_rate_hz)?mcsN(mcsMeta(r,port.key).sample_rate_hz/1e6,"MS/s"):"Not a time-sampled port")+kv("Reference plane",mcsMeta(r,port.key).reference_plane??"Recorded normalized plane")+kv("Input → output",mcsName(s.input??"—")+" → "+mcsName(s.output??"—"))+'</div><p>Plot shows the selected complete array slice; the table below shows up to 128 exact entries at a time.</p><div class="actions">'+btn("mcs-table-page","Previous values","-1","small",offset===0?"disabled":"")+btn("mcs-table-page","Next values","1","small",offset+128>=q.rows.length?"disabled":"")+'</div><p>'+ (q.rows.length?(offset+1)+"–"+Math.min(q.rows.length,offset+128)+" of "+q.rows.length:"No values")+'</p><div class="data-table"><table><thead><tr><th>Coordinate</th><th>Real / value</th><th>Imaginary</th></tr></thead><tbody>'+shown.map(z=>'<tr><th scope="row">'+esc(mcsExact(z.x))+'</th><td>'+esc(mcsExact(z.re))+'</td><td>'+(q.complex?esc(mcsExact(z.im)):"—")+'</td></tr>').join("")+'</tbody></table></div></div></details></section>';}
-function codedOfdmView(){const p=mcsPoint(),r=mcsRep(),intro=heading("Coded OFDM and adaptive MCS","Follow actual CRC-protected coded frames through practical waveform reception and compare fixed MCS with a causal feedback-driven policy.","Step 6.7 · recorded Python","replay");if(!p||!r)return intro+'<section class="panel"><p role="alert">Recorded coded OFDM cases unavailable.</p></section>';mcsFix();return intro+mcsControls()+mcsResourcePanel(p)+mcsSummary(p)+mcsSweep()+mcsTimeline(p)+mcsRepresentativePanel(p,r)+mcsAcquisitionPanel(r)+mcsTracePanel(p,r)+'<section class="panel"><h2>Numerical record and learning guide</h2><p class="muted">Selected record: <span id="mcs-record-id">'+esc(mcsKey())+'</span></p><div class="actions">'+btn("mcs-export","Export selected numerical record JSON","","primary")+btn("mcs-csv","Export all cohort outcomes CSV","","small")+btn("mcs-ledger-csv","Export selected slot ledger CSV","","small")+'<a href="learning/guides/step-6-7.html">Learning guide</a><a href="#ofdmsync">Practical OFDM synchronization</a><a href="#softviterbi">Soft Viterbi</a><a href="#polar">Polar coding</a></div><p class="note">This bounded capstone uses the educational convolutional and uncoded MCS profiles recorded in the experiment, not an arbitrary live coding family. No standard compliance, unknown-transmitter MCS signaling, ARQ/HARQ, RF hardware throughput or multiuser functionality is claimed. Source and notebooks remain private.</p></section>';}
+function codedOfdmView(){const p=mcsPoint(),r=mcsRep(),intro=heading("Coded OFDM and adaptive MCS","Follow actual CRC-protected coded frames through practical waveform reception and compare fixed MCS with a causal feedback-driven policy.","Step 6.7 · recorded Python","replay");if(!p||!r)return intro+'<section class="panel"><p role="alert">Recorded coded OFDM cases unavailable.</p></section>';mcsFix();return intro+mcsControls()+mcsResourcePanel(p)+mcsSummary(p)+mcsSweep()+mcsTimeline(p)+mcsRepresentativePanel(p,r)+mcsAcquisitionPanel(r)+mcsTracePanel(p,r)+'<section class="panel"><h2>Numerical record and learning guide</h2><p class="muted">Selected record: <span id="mcs-record-id">'+esc(mcsKey())+'</span></p><div class="actions">'+btn("mcs-export","Export selected numerical record JSON","","primary")+btn("mcs-csv","Export all cohort outcomes CSV","","small")+btn("mcs-ledger-csv","Export slot ledger CSV (all policies for this case)","","small")+'<a href="learning/guides/step-6-7.html">Learning guide</a><a href="#ofdmsync">Practical OFDM synchronization</a><a href="#softviterbi">Soft Viterbi</a><a href="#polar">Polar coding</a></div><p class="note">This bounded capstone uses the educational convolutional and uncoded MCS profiles recorded in the experiment, not an arbitrary live coding family. No standard compliance, unknown-transmitter MCS signaling, ARQ/HARQ, RF hardware throughput or multiuser functionality is claimed. Source and notebooks remain private.</p></section>';}
 function mountMcsPlots(){const p=mcsPoint(),r=mcsRep();if(!p||!r)return;const mount=(id,spec)=>{const e=document.getElementById("mcs-"+id+"-plot");if(e)mcsPlots.push(PhyPlot.mount(e,spec()));};mount("sweep",mcsSweepSpec);mount("slot",()=>mcsSlotSpec(p));mount("acq",()=>mcsAcqSpec(r));const s=mcsStage(r),port=mcsPort(r,s);if(s&&port)mount("trace",()=>mcsTraceSpec(r));}
 function mcsCSVValue(v){if(v==null)return "";const s=typeof v==="object"?JSON.stringify(v):String(v);return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;}
 function mcsCsv(){const rows=[];for(const [key,p] of Object.entries(CODED_OFDM_DATA.points??{})){for(const [policy,z] of Object.entries(p.metrics??{})){rows.push({case_key:key,channel:p.config.channel,center_esn0_db:p.config.center_esn0_db,policy,...z});}}const fields=[...new Set(rows.flatMap(r=>Object.keys(r)))];return [fields.join(","),...rows.map(r=>fields.map(k=>mcsCSVValue(r[k])).join(","))].join("\n")+"\n";}
@@ -9859,7 +9978,7 @@ function mimoSweepSpec(){
 }
 function mimoSweep(){
  const f=mimoF();
- return '<section class="panel"><div class="panel-head"><h2>Engineering trade-offs · actual SNR sweeps</h2>'+status("Same total power · matched cohort","replay")+'</div><div class="int-fields">'+mimoSel("metric","Metric",mimoMetricDefs.filter(([k])=>Number.isFinite(mimoStats()[k])).map(([k,l])=>[k,l]),f.metric)+mimoSel("sweepMode","Comparison",[["method","Five detectors / stream counts at fixed channel profile"],["profile","Four channel profiles at fixed detector"]],f.sweepMode)+(mimoMetricDef()[2]?mimoSel("display","Probability axis",[["log","Log · zero upper bounds"],["linear","Linear · exact zeros"]],f.display):"")+'</div><div class="plot-shell" id="mimo-sweep-plot"></div><p>Each point is a recorded case value. Lines connect recorded conditions, not continuous live simulation. On the log plot an observed zero is plotted at its saved upper confidence limit and labeled as such; the linear plot preserves zero. Higher rank can support parallel streams, but splitting power and imperfect conditioning create a reliability versus throughput trade-off. The Gaussian benchmark changes with active channel and equal-power stream allocation, not with choice of ZF versus MMSE at fixed stream count.</p></section>';
+ return '<section class="panel"><div class="panel-head"><h2>Engineering trade-offs · actual SNR sweeps</h2>'+status("Same total power · matched cohort","replay")+'</div><div class="int-fields">'+mimoSel("metric","Metric",mimoMetricDefs.filter(([k])=>Number.isFinite(mimoStats()[k])).map(([k,l])=>[k,l]),f.metric)+mimoSel("sweepMode","Comparison",[["method","5 schemes (fixed channel)"],["profile","4 profiles (fixed detector)"]],f.sweepMode)+(mimoMetricDef()[2]?mimoSel("display","Probability axis",[["log","Log · zero upper bounds"],["linear","Linear · exact zeros"]],f.display):"")+'</div><div class="plot-shell" id="mimo-sweep-plot"></div><p>Each point is a recorded case value. Lines connect recorded conditions, not continuous live simulation. On the log plot an observed zero is plotted at its saved upper confidence limit and labeled as such; the linear plot preserves zero. Higher rank can support parallel streams, but splitting power and imperfect conditioning create a reliability versus throughput trade-off. The Gaussian benchmark changes with active channel and equal-power stream allocation, not with choice of ZF versus MMSE at fixed stream count.</p></section>';
 }
 function mimoCdfSpec(){
  const p=mimoPoint(),series=[];
@@ -10046,11 +10165,24 @@ function moChannelSpec(){
  }
  return {title:"True and estimated active-channel singular values",mode:"numeric",xLabel:"Signed subcarrier index k",yLabel:"Dimensionless singular value",series};
 }
+const moSinrDefinition="Selected-CSI plug-in SINR assumes the detector’s selected channel is exact (pilot LS uses Ĥ, true CSI uses H). It includes nominal same-tone cross-stream terms and receiver noise, but not actual CSI mismatch or residual ISI/ICI; it is not realized detector-output SINR or measured BER/EVM.";
+const moSinrMeanDefinition="Cohort value = 10 log₁₀(arithmetic mean of linear plug-in SINR over all recorded channel frames, active tones and streams, including saved erased-tone zeros); not the mean of dB values.";
+function moTrueToneSinr(t,q,k,n,n0,i){
+ const w=q.weights?.[k]?.[i],h=t.channel_true?.[k],isComplex=v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite);
+ if(q.tone_erasure?.[k]?.[i]||!Array.isArray(w)||!Array.isArray(h)||w.length!==h.length||!w.every(isComplex)||!h.every(row=>Array.isArray(row)&&row.length===n&&row.every(isComplex))||!Number.isFinite(n0)||n0<=0)return null;
+ const power=Array.from({length:n},(_,j)=>{
+  let re=0,im=0;
+  for(let r=0;r<w.length;r++){const [a,b]=w[r],[x,y]=h[r][j];re+=a*x-b*y;im+=a*y+b*x;}
+  return (re*re+im*im)/n;
+ });
+ const noise=n0*w.reduce((sum,[re,im])=>sum+re*re+im*im,0),den=power.reduce((sum,v,j)=>sum+(i===j?0:v),noise);
+ return den>0&&Number.isFinite(den)&&Number.isFinite(power[i])?power[i]/den:null;
+}
 function moChannel(){
  const f=moF(),t=moPhy(),q=moRx(),k=f.tone,n=moNs();
  const trueS=q.true_singular_values?.[k]??[],estS=q.estimated_singular_values?.[k]??[],cond=a=>a.length&&a.at(-1)>0?a[0]/a.at(-1):null;
- const r=q.desired_gain?.[k]??[],e=q.tone_erasure?.[k]??[],si=q.conditional_sinr_linear?.[k]??[];
- return '<section class="panel"><div class="panel-head"><h2>Frequency-selective MIMO channel and detector</h2>'+status("Representative frame","replay")+'</div><p>Each carrier has a 4×Nₛ channel matrix. The LS estimate comes from the one-port-at-a-time training symbols; the true matrix is known only to the simulator/reference receiver. Singular values diagnose the available spatial directions, tone by tone.</p><div class="int-fields">'+moSel("tone","Inspect signed active subcarrier",moSigned().map((v,i)=>[i,"k = "+v]),k)+'</div><div class="plot-shell" id="mo-channel-plot"></div><div class="metric-grid">'+[["Signed carrier",moSigned()[k]],["True channel rank",simoN(q.true_rank?.[k])+" / "+n],["Estimated channel rank",simoN(q.estimated_rank?.[k])+" / "+n],["True channel condition ratio",simoN(q.true_condition_number?.[k])],["Estimated channel condition ratio",simoN(q.estimated_condition_number?.[k])],["True singular values",trueS.map(v=>simoN(v)).join(" · ")],["Estimated singular values",estS.map(v=>simoN(v)).join(" · ")],["Pilot channel estimation NMSE (cohort)",simoN(moMetrics().measured_ls_nmse)],["Selected CSI NMSE",simoN(moMetrics().channel_nmse)]].map(x=>tile(...x)).join("")+'</div><details><summary>Exact channel matrices and detector weights for this tone</summary><div class="detail-body"><h3>Actual true H[k]</h3>'+moMatrix(t.channel_true[k],"RX","TX")+'<h3>Actual pilot-LS Ĥ[k]</h3>'+moMatrix(t.channel_ls[k],"RX","TX")+'<h3>Selected receiver weight W[k]</h3>'+moMatrix(q.weights[k],"Stream","RX")+'<h3>Saved effective stream matrix</h3>'+moMatrix(q.effective_matrix[k],"Output stream","Input stream")+'<p>Rows and columns belong to distinct physical or stream domains. The true-CSI detector uses simulated true H; the pilot-LS detector uses only observations and its known training symbol. The actual loaded array is displayed, not reconstructed from the plot.</p></div></details><div class="data-table"><table><thead><tr><th>Stream</th><th>Desired complex gain</th><th>Tone erasure</th><th>Conditional SINR (linear)</th></tr></thead><tbody>'+Array.from({length:n},(_,j)=>'<tr><th scope="row">Stream '+j+'</th><td>'+esc(simoComplexFormat(r[j]))+'</td><td>'+esc(e[j]?"Erased":"Available")+'</td><td>'+esc(simoN(si[j]))+'</td></tr>').join("")+'</tbody></table></div><p>Conditional SINR is a same-tone model diagnostic, not the actual measured BER; noise, imperfect CSI, and insufficient-prefix interference affect recovered samples. See the actual residual below.</p></section>';
+ const r=q.desired_gain?.[k]??[],e=q.tone_erasure?.[k]??[],si=q.conditional_sinr_linear?.[k]??[],trueSi=Array.from({length:n},(_,i)=>moTrueToneSinr(t,q,k,n,moPoint().config.noise_variance,i));
+ return '<section class="panel"><div class="panel-head"><h2>Frequency-selective MIMO channel and detector</h2>'+status("Representative frame","replay")+'</div><p>Each carrier has a 4×Nₛ channel matrix. The LS estimate comes from the one-port-at-a-time training symbols; the true matrix is known only to the simulator/reference receiver. Singular values diagnose the available spatial directions, tone by tone.</p><div class="int-fields">'+moSel("tone","Inspect signed active subcarrier",moSigned().map((v,i)=>[i,"k = "+v]),k)+'</div><div class="plot-shell" id="mo-channel-plot"></div><div class="metric-grid">'+[["Signed carrier",moSigned()[k]],["True channel rank",simoN(q.true_rank?.[k])+" / "+n],["Estimated channel rank",simoN(q.estimated_rank?.[k])+" / "+n],["True channel condition ratio",simoN(q.true_condition_number?.[k])],["Estimated channel condition ratio",simoN(q.estimated_condition_number?.[k])],["True singular values",trueS.map(v=>simoN(v)).join(" · ")],["Estimated singular values",estS.map(v=>simoN(v)).join(" · ")],["Pilot channel estimation NMSE (cohort)",simoN(moMetrics().measured_ls_nmse)],["Selected CSI NMSE",simoN(moMetrics().channel_nmse)]].map(x=>tile(...x)).join("")+'</div><details><summary>Exact channel matrices and detector weights for this tone</summary><div class="detail-body"><h3>Actual true H[k]</h3>'+moMatrix(t.channel_true[k],"RX","TX")+'<h3>Actual pilot-LS Ĥ[k]</h3>'+moMatrix(t.channel_ls[k],"RX","TX")+'<h3>Selected receiver weight W[k]</h3>'+moMatrix(q.weights[k],"Stream","RX")+'<h3>Saved selected-CSI effective stream matrix</h3>'+moMatrix(q.effective_matrix[k],"Output stream","Input stream")+'<p>Rows and columns belong to distinct physical or stream domains. The true-CSI detector uses simulated true H; the pilot-LS detector uses only observations and its known training symbol. The actual loaded array is displayed, not reconstructed from the plot.</p></div></details><div class="data-table"><table><thead><tr><th>Stream</th><th>Selected-CSI desired gain</th><th>Tone erasure</th><th>Selected-CSI plug-in SINR (linear)</th><th>True-H genie diagnostic (linear)</th></tr></thead><tbody>'+Array.from({length:n},(_,j)=>'<tr><th scope="row">Stream '+j+'</th><td>'+esc(simoComplexFormat(r[j]))+'</td><td>'+esc(e[j]?"Erased":"Available")+'</td><td>'+esc(simoN(si[j]))+'</td><td data-true-h-sinr="'+esc(trueSi[j]??"")+'">'+esc(simoN(trueSi[j]))+'</td></tr>').join("")+'</tbody></table></div><p>'+esc(moSinrDefinition)+'</p><p>True-H genie diagnostic uses the stored true H and the <strong>actual selected receiver weights W</strong> for this tone and representative frame only. With G = WH/√Nₛ, each stream i has |Gᵢᵢ|² / (Σⱼ≠ᵢ |Gᵢⱼ|² + N₀||Wᵢ,:||²). It is a same-tone, nominal noise-and-spatial-interference model, not an ICI/ISI-inclusive or measured SINR; unavailable for erased tones. No cohort-wide true-H diagnostic is inferred from this frame. See the actual residual, BER and EVM below for physical outcomes.</p></section>';
 }
 function moInterferenceSpec(){
  const a=moPhy().actual_isi_ici??[],bins=moSigned(),series=[];
@@ -10062,18 +10194,18 @@ function moInterferenceSpec(){
 }
 function moInterference(){return '<section class="panel"><div class="panel-head"><h2>Insufficient prefix and inter-symbol / inter-carrier interference</h2>'+status("Actual noiseless output comparison","replay")+'</div><div class="plot-shell" id="mo-isi-plot"></div><p>Residual = saved noiseless data FFT minus the ideal per-tone diagonal channel prediction for that transmitted grid. Squared magnitude is plotted on each active carrier, for both data symbols and all RX antennas. Adequate CP gives only numerical roundoff in this block-static channel; insufficient CP creates actual memory and cross-carrier interference, not simply another AWGN term.</p></section>';}
 const moMetricDefs=[
- ["raw_ber","Protected-bit BER","raw_ber_interval_95"],["ser","Symbol-error rate","ser_interval_95"],["payload_ber","Payload BER","payload_ber_interval_95"],["per","Stream packet error rate","per_interval_95"],["bundle_per","Concurrent bundle error rate","bundle_per_interval_95"],["goodput_bps","Correct payload goodput (bit/s)"],["raw_rate_bps","Offered protected-bit rate (bit/s)"],["payload_rate_bps","Offered payload rate (bit/s)"],["evm_percent","RMS decision-plane EVM (%)"],["channel_nmse","Selected CSI NMSE"],["measured_ls_nmse","Measured pilot LS NMSE"],["mean_conditional_sinr_db","Conditional SINR diagnostic (dB)"],["mean_isi_ici_power","Mean residual ISI/ICI power"],["mean_tx_energy","Mean total actual TX waveform energy"],["pilot_fraction","Pilot fraction of OFDM blocks"],["cp_fraction","CP fraction of sample time"]
+ ["raw_ber","Protected-bit BER","raw_ber_interval_95"],["ser","Symbol-error rate","ser_interval_95"],["payload_ber","Payload BER","payload_ber_interval_95"],["per","Stream packet error rate","per_interval_95"],["bundle_per","Concurrent bundle error rate","bundle_per_interval_95"],["goodput_bps","Correct payload goodput (bit/s)"],["raw_rate_bps","Offered protected-bit rate (bit/s)"],["payload_rate_bps","Offered payload rate (bit/s)"],["evm_percent","RMS decision-plane EVM (%)"],["channel_nmse","Selected CSI NMSE"],["measured_ls_nmse","Measured pilot LS NMSE"],["mean_conditional_sinr_db","Selected-CSI plug-in SINR (dB)"],["mean_isi_ici_power","Mean residual ISI/ICI power"],["mean_tx_energy","Mean total actual TX waveform energy"],["pilot_fraction","Pilot fraction of OFDM blocks"],["cp_fraction","CP fraction of sample time"]
 ];
 const moMetricDef=()=>moMetricDefs.find(q=>q[0]===moF().metric)??moMetricDefs[0];
 function moSummary(){
- const z=moMetrics(),f=moF(),p=moPoint(),c=p.config,metricKeys=["raw_ber","per","bundle_per","goodput_bps","evm_percent","channel_nmse","mean_isi_ici_power"],n=c.n_frames??c.frames??384;
+ const z=moMetrics(),f=moF(),p=moPoint(),c=p.config,metricKeys=["raw_ber","per","bundle_per","goodput_bps","evm_percent","channel_nmse","mean_isi_ici_power","mean_conditional_sinr_db"],n=c.n_frames??c.frames??384;
  const tiles=moMetricDefs.filter(([k])=>[...metricKeys,"payload_ber","ser","mean_conditional_sinr_db"].includes(k)).map(([k,l])=>[l,simoN(z[k])]);
  const pairs=[["Framed bit errors / valid bit trials",z.raw_bit_errors,z.raw_bit_trials],["Stream packet failures / stream frames",z.stream_failures,z.stream_frames],["Bundle failures / channel frames",z.bundle_failures,n],["Erased stream frames",z.erased_streams,z.stream_frames],["CRC rejects",z.crc_rejects,null],["CRC-undetected stream errors",z.undetected_stream_errors,null]];
  for(const [l,v,d] of pairs)tiles.push([l,Number.isFinite(v)?v+(Number.isFinite(d)?" / "+d:""):"—"]);
- const columns=["Raw BER","Stream PER","Bundle PER","Goodput (bit/s)","EVM (%)","Selected CSI NMSE","ISI/ICI power"];
+ const columns=["Raw BER","Stream PER","Bundle PER","Goodput (bit/s)","EVM (%)","Selected CSI NMSE","ISI/ICI power","Selected-CSI plug-in SINR (dB)"];
  const rows=moOptions("method").map(([m,l])=>'<tr><th scope="row">'+esc(l)+(m===f.method?" · selected":"")+'</th>'+metricKeys.map(k=>'<td>'+esc(simoN(moMetrics(p,m)[k]))+'</td>').join("")+'</tr>');
  const details=Object.entries(z).filter(([k])=>k!=="stream_metrics").map(([k,v])=>'<tr><th scope="row">'+esc(simoName(k))+'</th><td>'+esc(simoExact(v))+'</td></tr>').join("");
- return '<section class="panel"><div class="panel-head"><h2>Measured matched-cohort reliability and throughput</h2>'+status(n+" channel frames","replay")+'</div><div class="metric-grid">'+tiles.map(x=>tile(...x)).join("")+'</div><div class="data-table"><table><thead><tr><th>Stream count / detector / CSI</th>'+columns.map(l=>'<th>'+l+'</th>').join("")+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div><details><summary>Exact cohort metrics, stream outcomes and uncertainty</summary><div class="detail-body"><div class="data-table"><table><thead><tr><th>Saved quantity</th><th>Value</th></tr></thead><tbody>'+details+'</tbody></table></div><h3>Per-stream aggregate records</h3><div class="data-table"><table><thead><tr><th>Stream</th><th>Exact saved metrics</th></tr></thead><tbody>'+(z.stream_metrics??[]).map((v,i)=>'<tr><th scope="row">'+i+'</th><td>'+esc(simoExact(v))+'</td></tr>').join("")+'</tbody></table></div><p>Intervals and underlying counts are saved. Channel frames, not all correlated stream/bit observations, are independent statistical trials. An undefined error metric is not zero. Finite zero observed errors cannot establish zero risk.</p></div></details><p>Stream PER counts failures of individual transmitted streams; bundle PER counts whether the concurrent group has any failed stream. Correct payload goodput credits successful streams over the full training and data duration, including CP. Pilot fraction increases with Nₛ, and same detector with true CSI versus LS at a fixed stream count observes the same physical transmission. Nominal Eₛ/N₀ is fixed within the selected case; raw bit rate and actual energy need not match across stream counts.</p></section>';
+ return '<section class="panel"><div class="panel-head"><h2>Matched-cohort measured reliability, throughput and model diagnostics</h2>'+status(n+" channel frames","replay")+'</div><div class="metric-grid">'+tiles.map(x=>tile(...x)).join("")+'</div><div class="data-table"><table><thead><tr><th>Stream count / detector / CSI</th>'+columns.map(l=>'<th>'+l+'</th>').join("")+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div><details><summary>Exact cohort metrics, stream outcomes and uncertainty</summary><div class="detail-body"><div class="data-table"><table><thead><tr><th>Saved quantity</th><th>Value</th></tr></thead><tbody>'+details+'</tbody></table></div><h3>Per-stream aggregate records</h3><div class="data-table"><table><thead><tr><th>Stream</th><th>Exact saved metrics</th></tr></thead><tbody>'+(z.stream_metrics??[]).map((v,i)=>'<tr><th scope="row">'+i+'</th><td>'+esc(simoExact(v))+'</td></tr>').join("")+'</tbody></table></div><p>Intervals and underlying counts are saved. Channel frames, not all correlated stream/bit observations, are independent statistical trials. An undefined error metric is not zero. Finite zero observed errors cannot establish zero risk.</p></div></details><p>Stream PER counts failures of individual transmitted streams; bundle PER counts whether the concurrent group has any failed stream. Correct payload goodput credits successful streams over the full training and data duration, including CP. Pilot fraction increases with Nₛ, and same detector with true CSI versus LS at a fixed stream count observes the same physical transmission. Nominal Eₛ/N₀ is fixed within the selected case; raw bit rate and actual energy need not match across stream counts.</p><p class="note">'+esc(moSinrDefinition)+' '+esc(moSinrMeanDefinition)+' An LS plug-in value can exceed the true-CSI plug-in value even when actual BER/EVM are worse. Compare those measured outcomes and the saved ISI/ICI residual directly; the true-H genie calculation above is representative-tone only.</p></section>';
 }
 function moSweepSpec(){
  const f=moF(),[key,label,ci]=moMetricDef(),log=f.display==="log"&&Boolean(ci),ids=moOptions("method"),base=f.method.split("_")[0],suffix=f.method.split("_")[1];
@@ -10084,19 +10216,19 @@ function moSweepSpec(){
  else groups=ids.filter(([m])=>m.endsWith("_"+suffix)).map(([m,l],i)=>({m,l,cp:f.cp,profile:f.profile,color:moColors[i]}));
  const series=[];
  for(const g of groups){
-  const pts=moOptions("snr").map(([snr])=>{const a=moMetrics(moPoint(f.mod,g.profile,g.cp,snr),g.m),v=a[key],b=simoCI(a,ci);return {x:Number(snr),y:v,label:g.l+" · "+snr+" dB · "+simoN(v),...(b?{lo:b[0],hi:b[1]}:{})};}).filter(v=>Number.isFinite(v.y));
+  const pts=moOptions("snr").map(([snr])=>{const a=moMetrics(moPoint(f.mod,g.profile,g.cp,snr),g.m),v=a[key],b=simoCI(a,ci);return {x:Number(snr),y:v,label:g.l+" · "+snr+" dB · "+simoN(v)+(key==="mean_conditional_sinr_db"?" · "+(g.m.endsWith("_ls")?"assumes estimated Ĥ exact":"uses true H")+"; 10 log₁₀(mean linear); excludes ISI/ICI":""),...(b?{lo:b[0],hi:b[1]}:{})};}).filter(v=>Number.isFinite(v.y));
   const valid=pts.filter(v=>!log||v.y>0).map(v=>({...v,...(log&&v.lo===0?{lo:undefined}:{})}));if(valid.length)series.push(ccLine(g.l,g.color,valid,{connect:valid.length===pts.length,legendGroup:g.l}));
   const zeros=log?pts.filter(v=>v.y===0&&v.hi>0):[];if(zeros.length)series.push(ccLine(g.l+" · zero upper CI",g.color,zeros.map(v=>({x:v.x,y:v.hi,marker:"upper",label:v.label+" · stored upper confidence bound"})),{legendGroup:g.l}));
   const chosen=valid.find(v=>Number(f.snr)===v.x&&g.m===f.method&&g.cp===f.cp&&g.profile===f.profile);if(chosen)series.push(ccLine("Selected condition",g.color,[chosen],{pointStyle:"ring",markerRadius:8,legendGroup:g.l}));
  }
- return {title:label+" · recorded SNR sweep",mode:log?"log":"numeric",xLabel:"Nominal total Eₛ/N₀ (dB)",yLabel:label,series};
+ return {title:label+" · recorded SNR sweep",mode:log?"log":"numeric",xLabel:"Nominal total Eₛ/N₀ (dB)",yLabel:label,series,...(key==="mean_conditional_sinr_db"?{caption:moSinrDefinition+" "+moSinrMeanDefinition}: {})};
 }
 function moSweep(){
- const f=moF();return '<section class="panel"><div class="panel-head"><h2>Engineering trade-offs · actual SNR sweeps</h2>'+status("Finite actual results","replay")+'</div><div class="int-fields">'+moSel("metric","Metric",moMetricDefs.filter(([k])=>Number.isFinite(moMetrics()[k])).map(([k,l])=>[k,l]),f.metric)+moSel("sweepMode","Compare",[["method","Stream count / detector at same CSI type"],["csi","Pilot LS versus true CSI at same method"],["cp","Short versus long cyclic prefix"],["profile","Three channel profiles"]],f.sweepMode)+(moMetricDef()[2]?moSel("display","Probability axis",[["linear","Linear · actual zeros"],["log","Log · zeros at stored upper confidence bound where available"]],f.display):"")+'</div><div class="plot-shell" id="mo-sweep-plot"></div><p>Each point is a recorded condition, not a theoretical extrapolation or live arbitrary numerical execution. Logarithmic axes cannot show exactly zero; observed zeros are shown at their stored upper bounds when available, otherwise omitted. The linear plot preserves actual zeros. Compare short versus long CP while including extra duration and compare LS versus true CSI with identical physical observations.</p></section>';
+ const f=moF();return '<section class="panel"><div class="panel-head"><h2>Engineering trade-offs · actual SNR sweeps</h2>'+status("Finite actual results","replay")+'</div><div class="int-fields">'+moSel("metric","Metric",moMetricDefs.filter(([k])=>Number.isFinite(moMetrics()[k])).map(([k,l])=>[k,l]),f.metric)+moSel("sweepMode","Compare",[["method","Streams/detector (same CSI)"],["csi","Pilot LS vs true CSI (same detector)"],["cp","Short versus long cyclic prefix"],["profile","Three channel profiles"]],f.sweepMode)+(moMetricDef()[2]?moSel("display","Probability axis",[["linear","Linear · actual zeros"],["log","Log · zeros at stored upper confidence bound where available"]],f.display):"")+'</div><div class="plot-shell" id="mo-sweep-plot"></div><p>Each point is a recorded condition, not a theoretical extrapolation or live arbitrary numerical execution. Logarithmic axes cannot show exactly zero; observed zeros are shown at their stored upper bounds when available, otherwise omitted. The linear plot preserves actual zeros. Compare short versus long CP while including extra duration and compare LS versus true CSI with identical physical observations.</p>'+(f.metric==="mean_conditional_sinr_db"?'<p class="note">'+esc(moSinrDefinition)+' '+esc(moSinrMeanDefinition)+' Compare measured BER/EVM separately.</p>':'')+'</section>';
 }
 // Trace descriptors: the last conceptual axis is plotted; every preceding axis is selectable.
 const moDesc={
- payload_bits:["Source payload bits",false,["Stream","CRC block","Payload-bit index"],"Bit"],framed_bits:["CRC-protected bits",false,["Stream","CRC block","Protected-bit index"],"Bit"],mapped_symbols:["Mapped data symbols",true,["Stream","Data OFDM symbol","Active tone"],"Unit-average-energy complex symbol"],pilot_symbols:["Known training pilots",true,["Training TX","Active tone"],"Known complex pilot amplitude"],tx_grid:["Actual TX resource grid",true,["TX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],tx_ifft:["Per-TX unitary IFFT",true,["TX","OFDM block","Useful sample"],"Normalized complex sample"],tx_cp:["TX OFDM blocks with prefix",true,["TX","OFDM block","CP+useful sample"],"Normalized complex sample"],tx_waveform:["Actual serialized TX waveform",true,["TX","Waveform sample"],"Normalized complex sample"],channel_taps:["Per-link complex FIR taps",true,["Tap delay","RX","TX"],"Complex channel coefficient"],rx_clean:["Noiseless RX waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_noise:["Added RX noise waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_waveform:["Actual noisy RX waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_blocks:["Aligned RX blocks including prefix",true,["RX","OFDM block","CP+useful sample"],"Normalized complex sample"],rx_useful:["RX blocks after CP removal",true,["RX","OFDM block","Useful sample"],"Normalized complex sample"],rx_fft:["Actual per-RX FFT output",true,["RX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],channel_true:["True channel frequency response",true,["Active tone","RX","TX"],"Complex channel coefficient"],channel_ls:["Pilot-derived LS channel estimate",true,["Active tone","RX","TX"],"Complex channel estimate"],channel_clean_fft:["Actual noiseless RX FFT",true,["RX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],diagonal_data:["Ideal tone-wise noiseless prediction",true,["RX","Data OFDM symbol","Active tone"],"Complex tone amplitude"],actual_isi_ici:["Actual non-diagonal residual",true,["RX","Data OFDM symbol","Active tone"],"Complex residual amplitude"],weights:["Per-tone linear detector weights",true,["Active tone","Output stream","RX"],"Complex detection coefficient"],desired_gain:["Selected detector desired gain",true,["Active tone","Stream"],"Complex gain"],effective_matrix:["Saved effective stream matrix",true,["Active tone","Output stream","Input stream"],"Complex coefficient"],raw_equalized_symbols:["Raw linear detector output",true,["Stream","Data OFDM symbol","Active tone"],"Complex detector output"],equalized_symbols:["Gain-normalized equalized data",true,["Stream","Data OFDM symbol","Active tone"],"Normalized decision symbol"],decoded_bits:["Recovered protected-bit diagnostic",false,["Stream","CRC block","Protected-bit index"],"Bit (consult stream-erasure flag)"],decoded_payload:["Recovered payload-bit diagnostic",false,["Stream","CRC block","Payload-bit index"],"Bit (consult stream-erasure flag)"],true_rank:["True channel rank",false,["Active tone"],"Rank"],estimated_rank:["Estimated channel rank",false,["Active tone"],"Rank"],true_condition_number:["True channel condition ratio",false,["Active tone"],"Condition ratio"],estimated_condition_number:["Estimated channel condition ratio",false,["Active tone"],"Condition ratio"],crc_pass:["CRC results",false,["Stream","CRC block"],"Flag · 1 true, 0 false"],packet_erasure:["Stream erasure flags",false,["Stream"],"Flag · 1 true, 0 false"],packet_error:["Stream packet-error flags",false,["Stream"],"Flag · 1 true, 0 false"],tone_erasure:["Tone-wise erasure flags",false,["Active tone","Stream"],"Flag · 1 true, 0 false"],conditional_sinr_linear:["Conditional detector SINR",false,["Active tone","Stream"],"Linear ratio"],true_singular_values:["True channel singular values",false,["Active tone","Singular-value index"],"Dimensionless singular value"],estimated_singular_values:["Estimated channel singular values",false,["Active tone","Singular-value index"],"Dimensionless singular value"]
+ payload_bits:["Source payload bits",false,["Stream","CRC block","Payload-bit index"],"Bit"],framed_bits:["CRC-protected bits",false,["Stream","CRC block","Protected-bit index"],"Bit"],mapped_symbols:["Mapped data symbols",true,["Stream","Data OFDM symbol","Active tone"],"Unit-average-energy complex symbol"],pilot_symbols:["Known training pilots",true,["Training TX","Active tone"],"Known complex pilot amplitude"],tx_grid:["Actual TX resource grid",true,["TX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],tx_ifft:["Per-TX unitary IFFT",true,["TX","OFDM block","Useful sample"],"Normalized complex sample"],tx_cp:["TX OFDM blocks with prefix",true,["TX","OFDM block","CP+useful sample"],"Normalized complex sample"],tx_waveform:["Actual serialized TX waveform",true,["TX","Waveform sample"],"Normalized complex sample"],channel_taps:["Per-link complex FIR taps",true,["Tap delay","RX","TX"],"Complex channel coefficient"],rx_clean:["Noiseless RX waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_noise:["Added RX noise waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_waveform:["Actual noisy RX waveform",true,["RX","Waveform sample"],"Normalized complex sample"],rx_blocks:["Aligned RX blocks including prefix",true,["RX","OFDM block","CP+useful sample"],"Normalized complex sample"],rx_useful:["RX blocks after CP removal",true,["RX","OFDM block","Useful sample"],"Normalized complex sample"],rx_fft:["Actual per-RX FFT output",true,["RX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],channel_true:["True channel frequency response",true,["Active tone","RX","TX"],"Complex channel coefficient"],channel_ls:["Pilot-derived LS channel estimate",true,["Active tone","RX","TX"],"Complex channel estimate"],channel_clean_fft:["Actual noiseless RX FFT",true,["RX","OFDM block","Natural FFT bin"],"Complex tone amplitude"],diagonal_data:["Ideal tone-wise noiseless prediction",true,["RX","Data OFDM symbol","Active tone"],"Complex tone amplitude"],actual_isi_ici:["Actual non-diagonal residual",true,["RX","Data OFDM symbol","Active tone"],"Complex residual amplitude"],weights:["Per-tone linear detector weights",true,["Active tone","Output stream","RX"],"Complex detection coefficient"],desired_gain:["Selected detector desired gain",true,["Active tone","Stream"],"Complex gain"],effective_matrix:["Saved effective stream matrix",true,["Active tone","Output stream","Input stream"],"Complex coefficient"],raw_equalized_symbols:["Raw linear detector output",true,["Stream","Data OFDM symbol","Active tone"],"Complex detector output"],equalized_symbols:["Gain-normalized equalized data",true,["Stream","Data OFDM symbol","Active tone"],"Normalized decision symbol"],decoded_bits:["Recovered protected-bit diagnostic",false,["Stream","CRC block","Protected-bit index"],"Bit (consult stream-erasure flag)"],decoded_payload:["Recovered payload-bit diagnostic",false,["Stream","CRC block","Payload-bit index"],"Bit (consult stream-erasure flag)"],true_rank:["True channel rank",false,["Active tone"],"Rank"],estimated_rank:["Estimated channel rank",false,["Active tone"],"Rank"],true_condition_number:["True channel condition ratio",false,["Active tone"],"Condition ratio"],estimated_condition_number:["Estimated channel condition ratio",false,["Active tone"],"Condition ratio"],crc_pass:["CRC results",false,["Stream","CRC block"],"Flag · 1 true, 0 false"],packet_erasure:["Stream erasure flags",false,["Stream"],"Flag · 1 true, 0 false"],packet_error:["Stream packet-error flags",false,["Stream"],"Flag · 1 true, 0 false"],tone_erasure:["Tone-wise erasure flags",false,["Active tone","Stream"],"Flag · 1 true, 0 false"],conditional_sinr_linear:["Selected-CSI plug-in SINR",false,["Active tone","Stream"],"Plug-in linear ratio"],true_singular_values:["True channel singular values",false,["Active tone","Singular-value index"],"Dimensionless singular value"],estimated_singular_values:["Estimated channel singular values",false,["Active tone","Singular-value index"],"Dimensionless singular value"]
 };
 const moStages=[
  {id:"framing",group:"tx",label:"Independent payloads and CRC",input:"payload_bits",out:"framed_bits",side:[],help:"Distinct stream payloads are protected by their own CRC blocks. Bit order is independent across streams; 16-QAM maps more protected bits in a fixed number of data resource elements."},
@@ -10108,7 +10240,7 @@ const moStages=[
  {id:"timing",group:"rx",label:"Known FFT timing and prefix removal",input:"rx_waveform",out:"rx_useful",side:["rx_blocks"],help:"Select actual contiguous RX blocks on the known transmitter block clock and discard each leading CP. Timing recovery and residual CFO are not simulated here; insufficient CP is still physically present in the actual waveform."},
  {id:"fft",group:"rx",label:"Per-RX FFT",input:"rx_useful",out:"rx_fft",side:["channel_clean_fft","diagonal_data","actual_isi_ici"],help:"A unitary FFT converts each RX useful block to its natural frequency bin order. Signed active bins use k mod N. Compare actual clean FFT versus H[k]X[k] to inspect non-diagonal residual interference."},
  {id:"csi",group:"rx",label:"Orthogonal pilot LS channel estimation",input:"rx_fft",out:"channel_ls",side:["pilot_symbols","channel_true","true_singular_values","estimated_singular_values","true_rank","estimated_rank","true_condition_number","estimated_condition_number"],help:"At the known training slot for TX j, divide the recorded RX tone by that TX's known transmitted pilot. Do this for each RX, TX and active tone. The true H is supplied only as an offline reference. Pilot noise and short-prefix contamination remain in the LS estimate."},
- {id:"equalize",group:"rx",label:"Per-subcarrier spatial detection",input:"rx_fft",out:"equalized_symbols",side:["channel_ls","channel_true","weights","effective_matrix","desired_gain","raw_equalized_symbols","tone_erasure","conditional_sinr_linear","true_singular_values","estimated_singular_values","true_rank","estimated_rank","true_condition_number","estimated_condition_number"],help:"For each active tone use the chosen H (pilot LS or simulated true CSI) and scaled effective channel to form the MRC, ZF or MMSE detector. Gain-normalized estimates are demapped per stream. The actual RX FFT, including interference from insufficient CP, enters the detector; the conditional SINR diagnostic is not the measured error probability."},
+ {id:"equalize",group:"rx",label:"Per-subcarrier spatial detection",input:"rx_fft",out:"equalized_symbols",side:["channel_ls","channel_true","weights","effective_matrix","desired_gain","raw_equalized_symbols","tone_erasure","conditional_sinr_linear","true_singular_values","estimated_singular_values","true_rank","estimated_rank","true_condition_number","estimated_condition_number"],help:"For each active tone use the chosen H (pilot LS or simulated true CSI) and scaled effective channel to form the MRC, ZF or MMSE detector. Gain-normalized estimates are demapped per stream. The actual RX FFT, including interference from insufficient CP, enters the detector; the selected-CSI plug-in SINR assumes the selected H exact, excludes actual CSI mismatch and ISI/ICI, and is not measured detector-output SINR or error probability."},
  {id:"decision",group:"rx",label:"Demapping and protected-bit decisions",input:"equalized_symbols",out:"decoded_bits",side:["tone_erasure","packet_erasure"],help:"Decode actual equalized symbols per stream and keep erasures explicit. Compare the corresponding source plane, not oversampled waveform points."},
  {id:"delivery",group:"rx",label:"CRC decisions and packet outcomes",input:"decoded_bits",out:"crc_pass",side:["decoded_payload","payload_bits","packet_erasure","packet_error"],help:"Each CRC block is checked from recovered protected bits. The full stream packet can fail even if one block passes, and truth-based packet error can differ from CRC reject. Bundle PER requires all simultaneous streams to succeed."}
 ];
@@ -10138,7 +10270,7 @@ function moTraceSpec(){
    return {title:"Actual recorded I/Q · "+title,mode:"iq",xLabel:"In-phase I",yLabel:"Quadrature Q",series};
  }
  const get=v=>kind==="imag"?v.im:kind==="magnitude"?Math.hypot(v.re,v.im):kind==="phase"?Math.atan2(v.im,v.re):v.re;
- return {title:"Actual frame · "+title,mode:"numeric",xLabel:q.xLabel==="Natural FFT bin"?"Natural FFT storage bin (signed k in labels)":q.xLabel==="Active tone"?"Signed active carrier k":q.xLabel,yLabel:kind==="phase"?"Phase (rad)":kind==="magnitude"?"Magnitude":q.units,series:[ccLine(title,moColors[3],q.rows.map(v=>({x:v.x,y:get(v),label:v.label})),{connect:/sample|tone|FFT bin/i.test(q.xLabel),showMarkers:q.rows.length<=256})]};
+ return {title:"Actual frame · "+title,mode:"numeric",xLabel:q.xLabel==="Natural FFT bin"?"Natural FFT storage bin (signed k in labels)":q.xLabel==="Active tone"?"Signed active carrier k":q.xLabel,yLabel:kind==="phase"?"Phase (rad)":kind==="magnitude"?"Magnitude":q.units,...(p.key==="conditional_sinr_linear"?{caption:moSinrDefinition}:{}),series:[ccLine(title,moColors[3],q.rows.map(v=>({x:v.x,y:get(v),label:v.label})),{connect:/sample|tone|FFT bin/i.test(q.xLabel),showMarkers:q.rows.length<=256})]};
 }
 function moFix(){
  const f=moF();moNormalize();if(!Number.isFinite(moMetrics()[f.metric]))f.metric=moMetricDefs.find(([k])=>Number.isFinite(moMetrics()[k]))?.[0]??"per";
@@ -10155,10 +10287,10 @@ function moTrace(){
 function moView(){
  const intro=heading("Practical MIMO-OFDM","Explore actual frequency-selective multi-antenna OFDM, orthogonal pilot channel estimation, cyclic prefix overhead and per-tone spatial equalization, with measured reliability and throughput.","Step 7.7 · recorded Python","replay");
  if(!moPoint()||!moPhy()||!moRx())return intro+'<section class="panel"><p role="alert">Recorded MIMO-OFDM case unavailable.</p></section>';
- moFix();return intro+moControls()+moResources()+moChannel()+moInterference()+moSummary()+moSweep()+moTrace()+'<section class="panel"><h2>Exact exports and limitations</h2><p class="muted">Selected record: <span id="mo-record-id">'+esc(moKey())+'</span></p><div class="actions">'+btn("mo-export","Export selected numerical record JSON","","primary")+btn("mo-csv","Export cohort metrics CSV","","small")+btn("mo-ledger-csv","Export selected frame ledger CSV","","small")+'<a href="learning/guides/step-7-7.html">Learning guide</a><a href="#mimo">Single-user MIMO spatial multiplexing · Step 7.6</a></div><p class="note">Finite actual Python replay. Single-user normalized baseband, one/two/four active transmit ports, four RX, independent CRC-protected data, block-static channel and known FFT timing. A true-CSI reference does not model practical acquisition; pilot LS uses recorded pilots. No RF impairments, feedback, adaptive precoding, synchronization acquisition, coded OFDM, multiuser scheduler, hardware accuracy or standard compliance claimed. No private Python engine, notebooks or tests are served.</p></section>';
+ moFix();return intro+moControls()+moResources()+moChannel()+moInterference()+moSummary()+moSweep()+moTrace()+'<section class="panel"><h2>Exact exports and limitations</h2><p class="muted">Selected record: <span id="mo-record-id">'+esc(moKey())+'</span></p><div class="actions">'+btn("mo-export","Export selected numerical record JSON","","primary")+btn("mo-csv","Export cohort metrics CSV","","small")+btn("mo-ledger-csv","Export selected frame ledger CSV","","small")+'<a href="learning/guides/step-7-7.html">Learning guide</a><a href="#mimo">Single-user MIMO spatial multiplexing · Step 7.6</a></div><p class="note">Numerical exports retain the original conditional_sinr_linear and mean_conditional_sinr_db field names: these store selected-CSI plug-in diagnostics, not measured output SINR. The selected-tone true-H genie comparison is derived from the recorded weights and channel, not a new cohort metric. Finite actual Python replay. Single-user normalized baseband, one/two/four active transmit ports, four RX, independent CRC-protected data, block-static channel and known FFT timing. A true-CSI reference does not model practical acquisition; pilot LS uses recorded pilots. No RF impairments, feedback, adaptive precoding, synchronization acquisition, coded OFDM, multiuser scheduler, hardware accuracy or standard compliance claimed. No private Python engine, notebooks or tests are served.</p></section>';
 }
 function mountMOPlots(){if(!moPhy()||!moRx())return;for(const [id,make] of [["channel",moChannelSpec],["isi",moInterferenceSpec],["sweep",moSweepSpec],["trace",moTraceSpec]]){const e=document.getElementById("mo-"+id+"-plot");if(e)moPlots.push(PhyPlot.mount(e,make()));}}
-function moCsv(){const rows=[];for(const [case_key,p] of Object.entries(MO_DATA?.points??{}))for(const [method,z] of Object.entries(p.methods??{}))rows.push({case_key,method,...p.config,...z});return simoCsvRows(rows);}
+function moCsv(){const rows=[];for(const [case_key,p] of Object.entries(MO_DATA?.points??{}))for(const [method,z] of Object.entries(p.methods??{}))rows.push({case_key,method,...p.config,...z,mean_conditional_sinr_db_reference:method.endsWith("_ls")?"pilot LS H estimate (assumed exact)":"true H",mean_conditional_sinr_db_definition:"10 log10(mean linear plug-in over frames, tones and streams; excludes actual CSI mismatch and ISI/ICI)"});return simoCsvRows(rows);}
 function moLedgerCsv(p){const l={...(p.ledger?.[moF().method]??{}),...Object.fromEntries(Object.entries(p.physical?.[String(moNs())]?.ledger??{}).map(([k,v])=>["physical_"+k,v]))},n=p.config.n_frames??p.config.frames??Object.values(l).find(Array.isArray)?.length??0;return simoCsvRows(Array.from({length:n},(_,frame)=>({case_key:moKey(),method:moF().method,frame,...Object.fromEntries(Object.entries(l).filter(([k,v])=>Array.isArray(v)&&v.length===n).map(([k,v])=>[k,v[frame]]))})));}
 function moResetTrace(f){f.stage="equalize";f.port="output";f.chart="paired";f.axes=[0,0,0];f.tone=0;f.tableOffset=0;}
 function moChange(a,v){
@@ -10181,7 +10313,7 @@ function moAction(a,v){
  if(a==="mo-guide"&&["-1","1"].includes(v)){f.guided=Math.min(3,Math.max(0,f.guided+Number(v)));render();return;}
  if(a==="mo-stage"&&moStages.some(s=>s.id===v&&moPorts(s).length)){f.stage=v;f.port="output";f.chart=v==="equalize"?"paired":"value";f.axes=[0,0,0];f.tableOffset=0;render();focusId("mo-inspector");return;}
  if(a==="mo-table-page"&&["-1","1"].includes(v)){const q=moTraceRows(moPort().key);f.tableOffset=Math.max(0,Math.min(f.tableOffset+Number(v)*128,Math.floor((q.rows.length-1)/128)*128));render();const d=document.getElementById("mo-values");if(d)d.open=true;return;}
- if(a==="mo-export")capDownload(JSON.stringify({meta:MO_DATA.meta,selections:f,point:p},null,2)+"\n","application/json","step77_mimoofdm_record.json");
+ if(a==="mo-export")capDownload(JSON.stringify({meta:MO_DATA.meta,selections:f,point:p,diagnostic_definitions:{conditional_sinr_linear:moSinrDefinition,mean_conditional_sinr_db:moSinrMeanDefinition},representative_true_h_genie:{tone:moSigned()[f.tone],method:f.method,description:"Actual W and true H, same-tone nominal noise and spatial interference only; not ICI/ISI-inclusive. Null for erased/unavailable tones. Representative frame only.",sinr_linear:Array.from({length:moNs()},(_,i)=>moTrueToneSinr(moPhy(),moRx(),f.tone,moNs(),p.config.noise_variance,i))}},null,2)+"\n","application/json","step77_mimoofdm_record.json");
  if(a==="mo-csv")capDownload(moCsv(),"text/csv","step77_mimoofdm_comparison.csv");
  if(a==="mo-ledger-csv")capDownload(moLedgerCsv(p),"text/csv","step77_mimoofdm_frame_ledger.csv");
 }
@@ -10246,6 +10378,14 @@ let routeTicket=0, pendingRoute=null, lastRoute=null, activeCase=null, deferredF
 // In large workspaces every complete metric row stays in the route's small
 // summary. Exactly one heavy case (recorded trace + trial cohort) is active.
 const selectedCaseBindings={
+ physical:{name:"PHY_PHYSICAL_REPLAY",records:()=>PL?.cases,key:()=>plKey(),field:"gzip_base64"},
+ rfimpairments:{name:"PHY_RF_IMPAIRMENTS_REPLAY",records:()=>RF_IMPAIRMENTS_CASE?.cases,key:()=>rfImpairmentsLabKey(),field:"gzip_base64"},
+ rxadc:{name:"PHY_RX_ADC_REPLAY",records:()=>RX_ADC_CASE?.cases,key:()=>rxAdcLabKey(),field:"gzip_base64"},
+ rfinteraction:{name:"PHY_RF_INTERACTION_REPLAY",records:()=>RF_INTERACTION_CASE?.cases,key:()=>rfInteractionLabKey(),field:"gzip_base64"},
+ ofdmchannelestimation:{name:"PHY_OFDM_CE_REPLAY",records:()=>OFDM_CE_CASE?.cases,key:()=>ofdmCeKey(),field:"gzip_base64"},
+ ofdmrfimpairments:{name:"PHY_OFDM_RF_REPLAY",records:()=>OFDM_RI_CASE?.cases,key:()=>ofdmRiKey(),field:"gzip_base64"},
+ softviterbi:{name:"SOFT_DECISION_REPLAY",records:()=>SV_DATA?.points,key:()=>svKey()},
+ interleaving:{name:"INTERLEAVING_REPLAY",records:()=>IL_DATA?.points,key:()=>ilKey()},
  ofdmcapstone:{name:"OFDM_CAPSTONE_REPLAY",records:()=>OFDM_CAPSTONE_DATA?.cases,key:()=>{const f=state.ofdmcap;return capKey(f.mod,f.scenario,f.snr);}},
  ofdmtiming:{name:"OFDM_TIMING_REPLAY",records:()=>OFDM_TIMING_DATA?.cases,key:()=>{const f=state.ofdmtime;return timingKey(f.mod,f.channel,f.arrival,f.snr);}},
  ofdmcfo:{name:"OFDM_CFO_REPLAY",records:()=>OFDM_CFO_DATA?.cases,key:()=>{const f=state.ofdmcfo;return cfoKey(f.mod,f.channel,f.epsilon,f.snr);}},
@@ -10265,10 +10405,10 @@ function selectedCase(page=state.page){
  const binding=selectedCaseBindings[page];
  if(!binding)return null;
  const records=binding.records(),key=binding.key();
- return {name:binding.name,key,records};
+ return {name:binding.name,key,records,field:binding.field??"representative"};
 }
 function hasSelectedCase(selection){
- return !selection||Boolean(selection.records?.[selection.key]?.representative);
+ return !selection||Boolean(selection.records?.[selection.key]?.[selection.field]);
 }
 function releaseSelectedCase(keep){
  if(activeCase&&(!keep||activeCase.name!==keep.name||activeCase.key!==keep.key||activeCase.records!==keep.records)){
@@ -10333,7 +10473,41 @@ function assignData(name,data){
 function readyRoute(){
  return routeDependencies[state.page].every(k=>workspaceData.has(k))&&hasSelectedCase(selectedCase());
 }
-function showLoading(page,error){
+// Progress is scoped to the current route/case ticket. Only actual bytes
+// read by fetch (including browser-cache reads) and verified part counts
+// are shown, not invented percentages or transfer-speed estimates.
+function routeProgress(page,ticket,count,description){
+ const snapshots=new Map();
+ let lastUpdate=0,lastPhase="";
+ return progress=>{
+  if(ticket!==routeTicket||page!==state.page||pendingRoute===null)return;
+  snapshots.set(progress.name,progress);
+  const list=[...snapshots.values()],known=list.length===count&&list.every(p=>p.total>0);
+  const sum=key=>list.reduce((n,p)=>n+p[key],0);
+  const received=sum("received"),total=sum("total"),parts=sum("partCount"),verified=sum("partsVerified");
+  const phases=list.map(p=>p.phase);
+  const phase=!known?"Finding the saved data":list.some(p=>p.retrying)?"Retrying a saved part":
+   received<total?"Reading saved data":phases.includes("decode")?"Decoding saved data":
+   phases.includes("verify-compressed")?"Checking compressed data integrity":
+   phases.includes("verify-decoded")?"Checking decoded data integrity":
+   phases.includes("parse")?"Reading verified JSON":phases.every(p=>p==="ready")?(progress.scope==="case-index"?"Case catalogue checked":"Saved data ready"):"Checking saved parts";
+  const now=performance.now(),stage=progress.scope+"|"+phase;
+  if(stage===lastPhase&&now-lastUpdate<120&&received!==total)return;
+  lastUpdate=now;lastPhase=stage;
+  const bar=app.querySelector("#load-progress"),text=app.querySelector("#load-progress-status");
+  if(!bar||!text)return;
+  if(known){bar.max=total;bar.value=received;}else bar.removeAttribute("value");
+  text.textContent=(progress.scope==="case-index"?"Case catalogue":description)+" · "+phase+(known?" · "+received.toLocaleString()+" / "+total.toLocaleString()+" saved bytes · "+verified+" / "+parts+" compressed parts checked":"")+".";
+ };
+}
+function cancelWorkspaceLoad(){
+ if(pendingRoute===null)return;
+ ++routeTicket;pendingRoute=null;deferredFocus=null;
+ window.phyData.retain(["base"]);
+ showLoading(state.page,null,true);
+ app.querySelector('[data-action="nav"]')?.focus({preventScroll:true});
+}
+function showLoading(page,error,cancelled=false){
  for(const plot of ldPlots)plot.destroy();ldPlots=[];
  for(const plot of polPlots)plot.destroy();polPlots=[];
  for(const plot of mcsPlots)plot.destroy();mcsPlots=[];
@@ -10365,12 +10539,15 @@ function showLoading(page,error){
  if(activePlot&&activePlot.destroy){activePlot.destroy();activePlot=null;}
  window.PhyNavigation.update(page);
  app.removeAttribute("data-ready-route");
- app.setAttribute("aria-busy",error?"false":"true");
+ app.setAttribute("aria-busy",error||cancelled?"false":"true");
  const label=pages.find(v=>v[0]===page)[1];
+ const returnButton=btn("nav","Return to Overview","overview","small");
  app.innerHTML='<section class="panel public-loading"><h1>'+esc(label)+'</h1>'+
-  (error?'<p class="note" role="alert">Could not load the saved experiment. '+esc(error.message)+'</p><div class="actions">'+btn("nav","Retry",page,"primary")+'<a href="./learning/index.html">Read the learning guides</a></div>':'<p class="note" role="status">Loading exact saved Python data for this workspace. Other experiments remain unloaded.</p>')+'</section>';
+  (error||cancelled?'<p class="note" role="'+(error?"alert":"status")+'">'+(cancelled?"Load canceled. Your experiment selection was kept.":"Could not load the saved experiment. "+esc(error.message))+'</p><div class="actions">'+btn("nav","Retry",page,"primary")+returnButton+'<a href="./learning/index.html">Read the learning guides</a></div>':
+  '<p class="note">Loading exact saved Python data for this workspace. Other experiments remain unloaded.</p><progress id="load-progress" aria-label="Saved data bytes read" style="width:100%;height:1.1rem"></progress><p class="note" id="load-progress-status" role="status">Finding the saved data…</p><div class="actions">'+btn("cancel-load","Cancel loading","","small")+returnButton+'</div>')+'</section>';
 }
 function render(){
+ const priorView=uxRememberView();
  const page=state.page, required=routeDependencies[page];
  // Invalidate obsolete completions on EVERY route transition, including a cached route.
  // The loader may additionally abort obsolete fetches; ticket checks remain the authority.
@@ -10413,11 +10590,11 @@ function render(){
     if(ticket!==routeTicket||state.page!==page||selectedCase()?.key!==selection.key)return null;
     if(!selection.records||!Object.hasOwn(selection.records,selection.key))throw Error("No saved scenario for this selection");
     if(typeof window.phyData.loadCase!=="function")throw Error("Selected-scenario loader unavailable");
-    return window.phyData.loadCase(selection.name,selection.key);
+    return window.phyData.loadCase(selection.name,selection.key,routeProgress(page,ticket,1,"Selected case"));
    }).then(data=>{
     const now=selectedCase();
     if(ticket!==routeTicket||state.page!==page||now?.key!==selection.key||now.records!==selection.records)return;
-    if(!data?.representative)throw Error("Missing saved scenario record");
+    if(!data?.[selection.field])throw Error("Missing saved scenario record");
     releaseSelectedCase(selection);
     activeCase={...selection,summary:selection.records[selection.key]};
     selection.records[selection.key]=data;
@@ -10426,6 +10603,7 @@ function render(){
    }).catch(error=>{
     if(ticket!==routeTicket||state.page!==page||selectedCase()?.key!==selection.key)return;
     pendingRoute=null;
+    window.phyData.retain(["base"]);
     showLoading(page,error);
    });
    return;
@@ -10434,21 +10612,20 @@ function render(){
   app.setAttribute("aria-busy","false");
   renderWorkspace();
   app.setAttribute("data-ready-route",page);
+  if(uxRouteNotice&&page==="overview"){
+   const notice=document.createElement("p");notice.className="note";notice.setAttribute("role","status");notice.textContent=uxRouteNotice;app.prepend(notice);
+  }
   if(uxGuideRestore?.route===page){
    const resume=uxGuideRestore;uxGuideRestore=null;uxNavFocus=false;
-   requestAnimationFrame(()=>{
-    if(state.page!==page||app.dataset.readyRoute!==page)return;
-    const all=[...app.querySelectorAll("details")];
-    for(const d of resume.details??[]){
-     const e=all[d.index];
-     if(e&&String(e.querySelector("summary")?.textContent??"")===d.label){e.open=true;}
-    }
-    window.PhyNavigation.focusHeading(app);
-    requestAnimationFrame(()=>{if(state.page===page)window.scrollTo({top:Math.max(0,resume.scrollY),behavior:"auto"});});
-   });
-  }else if(uxNavFocus){
-   uxNavFocus=false;requestAnimationFrame(()=>{if(state.page===page&&app.dataset.readyRoute===page)window.PhyNavigation.focusHeading(app);});
+   uxApplyView(resume.view,{focus:true,restoreExpanded:true,scroll:true});
+   if(!resume.view?.focus)window.PhyNavigation.focusHeading(app);
+  }else{
+   const v=uxViews.get(page);
+   const sameRoute=priorView?.route===page||(!uxNavFocus&&v?.route===page);
+   uxApplyView(v,{focus:sameRoute&&!uxNavFocus,restoreExpanded:sameRoute});
+   if(uxNavFocus){uxNavFocus=false;requestAnimationFrame(()=>{if(state.page===page&&app.dataset.readyRoute===page)window.PhyNavigation.focusHeading(app);});}
   }
+  uxScheduleHistory();
   if(deferredFocus?.page===page){
    const {id,scroll}=deferredFocus;
    deferredFocus=null;
@@ -10461,7 +10638,8 @@ function render(){
  const ticket=++routeTicket;
  showLoading(page);
  const missing=required.filter(k=>!workspaceData.has(k));
- Promise.all(missing.map(name=>window.phyData.load(name).then(data=>[name,data]))).then(values=>{
+ const progress=routeProgress(page,ticket,missing.length,"Workspace data");
+ Promise.all(missing.map(name=>window.phyData.load(name,progress).then(data=>[name,data]))).then(values=>{
   if(ticket!==routeTicket||state.page!==page)return;
   for(const [name,data] of values)assignData(name,data);
   pendingRoute=null;
@@ -10469,6 +10647,7 @@ function render(){
  }).catch(error=>{
   if(ticket!==routeTicket||state.page!==page)return;
   pendingRoute=null;
+  window.phyData.retain(["base"]);
   showLoading(page,error);
  });
 }
@@ -10558,6 +10737,7 @@ document.addEventListener("click",event=>{
  const b=event.target.closest("[data-action]");if(!b||b.disabled)return;
  const a=b.dataset.action,v=b.dataset.value,p=prof(),d=draft();
  if(a==="nav"){navTo(v);return;}
+ if(a==="cancel-load"){cancelWorkspaceLoad();return;}
  if(!readyRoute()||app.getAttribute("data-ready-route")!==state.page)return;
  if(a.startsWith("fade-")){fadingAction(a,v);return;}
  if(a.startsWith("mp-")){multipathAction(a,v);return;}
@@ -10740,27 +10920,22 @@ document.addEventListener("change",event=>{
  else if(a==="imp")state.imp=v;
  render();
 });
-// One-shot, same-route guide round trip. Data manifests/loaders remain untouched.
+// Presentation-state restoration for native history and explicit guide round trips.
 const uxGuideKey="wireless-phy-guide-resume-v1";
 document.addEventListener("click",event=>{
  const a=event.target.closest("a[href]");
+ if(a?.getAttribute("href")==="#main"){
+  event.preventDefault();const main=document.getElementById("main");main?.focus();main?.scrollIntoView({block:"start",behavior:"auto"});return;
+ }
  if(!a||!app.contains(a)||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||a.download||(a.target&&a.target!=="_self")||!readyRoute())return;
  let url;try{url=new URL(a.href,location.href);}catch(_){return;}
  if(url.origin!==location.origin||!url.pathname.includes("/learning/guides/")||!url.pathname.endsWith(".html"))return;
- try{
-  const details=[...app.querySelectorAll("details")].map((e,index)=>({index,label:String(e.querySelector("summary")?.textContent??""),open:e.open})).filter(e=>e.open).map(({index,label})=>({index,label}));
-  const record=JSON.stringify({version:1,release:"step77-ux1",route:state.page,state,scrollY:window.scrollY,details,savedAt:Date.now()});
-  if(record.length<=131072)sessionStorage.setItem(uxGuideKey,record);
- }catch(_){/* Storage can be unavailable; direct guide links remain usable. */}
+ uxSaveHistory();
+ try{const record=uxPackRecord();if(record)sessionStorage.setItem(uxGuideKey,JSON.stringify(record));}catch(_){}
 },{capture:true});
-function uxRestoreGuide(page){
- const url=new URL(location.href);if(url.searchParams.get("resume")!=="guide")return;
- url.searchParams.delete("resume");
- try{history.replaceState(history.state,"",url.pathname+url.search+url.hash);}catch(_){}
- let r;try{r=JSON.parse(sessionStorage.getItem(uxGuideKey)||"null");sessionStorage.removeItem(uxGuideKey);}catch(_){return;}
- if(!r||r.version!==1||r.release!=="step77-ux1"||r.route!==page||!r.state||typeof r.state!=="object"||r.state.page!==page||!Number.isFinite(r.scrollY)||typeof r.savedAt!=="number"||Date.now()-r.savedAt>86400000)return;
- // Only keys created by this release are eligible. This is presentation state, not data.
- if(!C.profiles.some(p=>p.id===r.state.profile))return;
+function uxRestoreRecord(r,page){
+ if(!r||r.version!==2||r.release!==uxRelease||r.route!==page||!r.state||typeof r.state!=="object"||r.state.page!==page||!r.view||r.view.route!==page||typeof r.savedAt!=="number"||Date.now()-r.savedAt>86400000)return false;
+ if(!C.profiles.some(p=>p.id===r.state.profile))return false;
  const validDrafts={};
  for(const p of C.profiles){
   const dr=r.state.drafts?.[p.id];
@@ -10772,11 +10947,36 @@ function uxRestoreGuide(page){
   if(old===null||typeof old===typeof v){if(typeof v!=="number"||Number.isFinite(v))state[k]=v;}
  }
  state.drafts={...state.drafts,...validDrafts};
- uxGuideRestore={route:page,scrollY:r.scrollY,details:Array.isArray(r.details)?r.details.filter(x=>x&&Number.isInteger(x.index)&&typeof x.label==="string"):[]};
+ state.page=page;
+ uxGuideRestore={route:page,view:r.view};return true;
 }
-window.addEventListener("hashchange",()=>{const page=location.hash.slice(1)||"overview";if(pages.some(p=>p[0]===page)&&state.page!==page){uxGuideRestore=null;uxNavFocus=true;state.page=page;state.notice="";render();window.scrollTo({top:0,behavior:"auto"});}});
-const initial=location.hash.slice(1);if(pages.some(p=>p[0]===initial))state.page=initial;
-uxRestoreGuide(state.page);
+function uxRestoreGuide(page){
+ const url=new URL(location.href);if(url.searchParams.get("resume")!=="guide")return false;
+ url.searchParams.delete("resume");
+ try{history.replaceState(history.state,"",url.pathname+url.search+url.hash);}catch(_){}
+ try{const r=JSON.parse(sessionStorage.getItem(uxGuideKey)||"null");sessionStorage.removeItem(uxGuideKey);return uxRestoreRecord(r,page);}catch(_){return false;}
+}
+function uxHistoryNavigate(){
+ if(uxHistoryNavigationTimer!==null)return;
+ uxHistoryNavigationTimer=setTimeout(()=>{
+  uxHistoryNavigationTimer=null;uxRouteNotice="";
+  const page=uxResolveHash(),stored=history.state?.[uxHistoryKey];
+  if(state.page===page&&!uxRouteNotice&&!stored)return;
+  state.page=page;state.notice="";uxGuideRestore=null;
+  const restored=uxRestoreRecord(stored,page);
+  uxNavFocus=!restored;render();if(!restored)window.scrollTo({top:0,behavior:"auto"});
+ },0);
+}
+try{history.scrollRestoration="manual";}catch(_){}
+window.addEventListener("hashchange",uxHistoryNavigate);
+window.addEventListener("popstate",uxHistoryNavigate);
+window.addEventListener("pagehide",uxSaveHistory);
+window.addEventListener("scroll",uxScheduleHistory,{passive:true});
+app.addEventListener("click",uxScheduleHistory);
+app.addEventListener("change",uxScheduleHistory);
+app.addEventListener("toggle",uxScheduleHistory,true);
+const initial=uxResolveHash();state.page=initial;
+if(!uxRestoreGuide(initial))uxRestoreRecord(history.state?.[uxHistoryKey],initial);
 window.PhyNavigation.connect();
 render();
 app.addEventListener("input",event=>{const e=event.target;if(e.id!=="framingindex")return;const n=Number(e.value),c=frameCase();const valid=e.value!==""&&Number.isInteger(n)&&n>=0&&n<c.frame_bits.length;const btn=app.querySelector('[data-action="framing-flip"]');if(btn)btn.disabled=!valid;const msg=document.getElementById("framing-index-note");if(msg)msg.textContent=valid?"":"Enter an integer from 0 to "+(c.frame_bits.length-1)+".";});

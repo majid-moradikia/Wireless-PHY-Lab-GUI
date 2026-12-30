@@ -94,7 +94,7 @@
     }
     const xextent = extent(xmin, xmax, false), yextent = extent(ymin, ymax, log);
     const result = {
-      title:text(spec.title, "Scientific plot"), xLabel:text(spec.xLabel, "X"), yLabel:text(spec.yLabel, "Y"),
+      title:text(spec.title, "Scientific plot"), caption:text(spec.caption), xLabel:text(spec.xLabel, "X"), yLabel:text(spec.yLabel, "Y"),
       mode, log, series, valid, total, bad, badLog, badError, logError, stemsSkipped, hasUpper,
       decisionBoundaries:{x:mode==="iq"&&Array.isArray(spec.decisionBoundaries?.x)?spec.decisionBoundaries.x.filter(finite):[],y:mode==="iq"&&Array.isArray(spec.decisionBoundaries?.y)?spec.decisionBoundaries.y.filter(finite):[]},
       defaultWindow:{xmin:xextent[0], xmax:xextent[1], zmin:yextent[0], zmax:yextent[1]}
@@ -157,8 +157,7 @@
     if (!positive(gap) || max===0) return 6;
     return Math.max(5,Math.min(16,Math.ceil(Math.log10(max/gap))+3));
   }
-  function geometry(width,height,w,mode) {
-    const margins={left:width<440?61:77,right:18,top:17,bottom:55};
+  function geometry(width,height,w,mode,margins={left:width<440?61:77,right:18,top:17,bottom:55}) {
     const avw=Math.max(1,width-margins.left-margins.right), avh=Math.max(1,height-margins.top-margins.bottom);
     if(mode!=="iq") return {x:margins.left,y:margins.top,w:avw,h:avh};
     const dx=w.xmax-w.xmin,dy=w.zmax-w.zmin;
@@ -173,6 +172,137 @@
   function node(tag,cls,value) { const n=document.createElement(tag); if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n; }
   function svgNode(tag,attrs,value) { const n=document.createElementNS(NS,tag); for(const [key,v] of Object.entries(attrs||{}))if(v!==undefined&&v!==null)n.setAttribute(key,String(v)); if(value!==undefined)n.textContent=value;return n; }
   const append=(p,...children)=>{for(const n of children)p.appendChild(n);return p;};
+  // Use the actual SVG font metrics. Keep captions in the original data plot,
+  // wrap rather than abbreviate scientific terms/units, and reserve label space
+  // before computing the coordinate transform. On narrow plots the Y caption
+  // sits horizontally above the frame, not clipped beside it.
+  function plotLayout(svg,width,requestedHeight,w,data) {
+    const measuring=svgNode("text",{visibility:"hidden","aria-hidden":"true"});
+    svg.appendChild(measuring);
+    const cache=new Map();
+    const measure=(value,cls)=>{
+      const key=cls+"|"+value;
+      if(cache.has(key))return cache.get(key);
+      measuring.setAttribute("class",cls);measuring.textContent=value;
+      const length=measuring.getComputedTextLength?.()||value.length*(cls==="phy-axis-label"?7:6.4);
+      cache.set(key,length);return length;
+    };
+    const labelWidth=s=>measure(s,"phy-axis-label"),tickWidth=s=>measure(s,"phy-axis-tick");
+    const wrap=(value,max)=>{
+      const lines=[];let line="";
+      for(const word of value.split(/\s+/)){
+        const trial=line?line+" "+word:word;
+        if(line&&labelWidth(trial)>max){lines.push(line);line="";}
+        // Preserve every character even for exceptionally long unbroken labels.
+        if(labelWidth(word)>max){let part="";for(const ch of word){if(part&&labelWidth(part+ch)>max){lines.push(part);part="";}part+=ch;}line=part;}
+        else line=line?line+" "+word:word;
+      }
+      if(line)lines.push(line);return lines.length?lines:[""];
+    };
+    const xLines=wrap(data.xLabel,width-16),yText=data.yLabel+(data.log?" (log scale)":"");
+    let horizontalY=width<400||labelWidth(yText)>requestedHeight-70;
+    let g,xt,zt,yvals,xprec,yprec,xTicks,height,yLines,margins;
+    // Calculate the ticks from the final numeric plot area, not the whole SVG.
+    // Reflow a second time if the rotated Y caption is taller than the frame
+    // or longer numeric tick text needs more margin.
+    for(let attempt=0;attempt<5;attempt++){
+      yLines=horizontalY?wrap("Y: "+yText,width-16):[yText];
+      const top=horizontalY?10+15*yLines.length:17;
+      const bottom=42+15*xLines.length+6;
+      const leftBase=horizontalY?36:(width<440?61:77);
+      if(!margins)margins={left:leftBase,right:18,top,bottom};
+      else {margins.top=top;margins.bottom=bottom;margins.left=Math.max(leftBase,margins.left);}
+      height=Math.max(requestedHeight,top+bottom+120);
+      if(data.mode==="iq"){
+        const ratio=(w.xmax-w.xmin)/(w.zmax-w.zmin);
+        // Short/wide IQ records need no extra empty vertical letterboxing on
+        // phones or in expanded mode; equal scale still comes from geometry.
+        const fit=(width-margins.left-margins.right)/ratio;
+        if(finite(fit))height=Math.min(height,Math.max(top+bottom+100,Math.ceil(fit)+top+bottom));
+      }
+      g=geometry(width,height,w,data.mode,margins);
+      if(!horizontalY&&labelWidth(yText)>g.h-6){horizontalY=true;margins=null;continue;}
+      zt=yTicks(w.zmin,w.zmax,Math.max(2,Math.min(7,Math.floor(g.h/47)+1)),data.log);
+      yvals=data.log?zt.map(power10):zt;yprec=precisionFor(yvals);
+      const maxTick=Math.max(0,...yvals.map(v=>tickWidth(fmt(v,yprec))));
+      const required=Math.min(width-65,Math.ceil(maxTick+(horizontalY?15:31)));
+      if(required>margins.left&&attempt<4){margins.left=required;continue;}
+      // A long endpoint label is shifted just enough to stay within the SVG.
+      // Reduce tick density if adjacent labels would collide; never change the
+      // scale, bounds, data samples or exact-value table.
+      let count=Math.max(2,Math.min(7,Math.floor(g.w/82)+1));
+      const getXTicks=()=>{
+        xt=linearTicks(w.xmin,w.xmax,count);xprec=precisionFor(xt);
+        return xt.map(t=>{
+          const pos=g.x+(t-w.xmin)/(w.xmax-w.xmin)*g.w,formatted=fmt(t,xprec);
+          const tw=tickWidth(formatted),center=Math.max(4+tw/2,Math.min(width-4-tw/2,pos));
+          return {t,pos,center,formatted,tw};
+        });
+      };
+      const overlaps=ts=>ts.some((t,i)=>i&&t.center-t.tw/2<ts[i-1].center+ts[i-1].tw/2+5);
+      xTicks=getXTicks();
+      while(count>2&&overlaps(xTicks)){count--;xTicks=getXTicks();}
+      // If precision-heavy endpoint labels still overlap, alternate baselines.
+      // Bottom space reserved above includes this additional tick row.
+      if(overlaps(xTicks))xTicks.forEach((t,i)=>{t.row=i%2;});
+      break;
+    }
+    const halfCaption=Math.max(...xLines.map(labelWidth))/2;
+    const xCaptionCenter=Math.max(4+halfCaption,Math.min(width-4-halfCaption,g.x+g.w/2));
+    measuring.remove();
+    return {height,g,xTicks,zt,yvals,yprec,xLines,yLines,horizontalY,xCaptionCenter};
+  }
+  function multilineLabel(svg,lines,x,y,anchor,extra={}) {
+    const label=svgNode("text",{x,y,"text-anchor":anchor,class:"phy-axis-label",...extra});
+    lines.forEach((line,i)=>label.appendChild(svgNode("tspan",{x,dy:i?15:0},line+(i<lines.length-1?" ":""))));
+    svg.appendChild(label);
+  }
+  // Deterministic signature of the chart semantics and supplied points. Compute
+  // only on snapshot/restore, cache for the controller lifetime. Two mixed
+  // 32-bit hashes plus the serialized length avoid retaining bulk chart samples
+  // in session state; this is a state compatibility key, not an integrity hash.
+  function plotSignature(data) {
+    const payload=JSON.stringify([data.title,data.xLabel,data.yLabel,data.mode,data.defaultWindow,data.decisionBoundaries,data.series]);
+    let a=2166136261,b=0x9e3779b9;
+    for(let i=0;i<payload.length;i++){const c=payload.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,0x85ebca6b);}
+    return payload.length+":"+(a>>>0).toString(16)+":"+(b>>>0).toString(16);
+  }
+  const scrollCueStates=new WeakMap();
+  function updateScrollableTable(wrap) {
+    if(!wrap.isConnected||!wrap.clientWidth)return;
+    const overflow=wrap.scrollWidth>wrap.clientWidth+2;
+    const previous=scrollCueStates.get(wrap);
+    if(overflow&&!previous){
+      const cue=node("div","phy-table-scroll-cue","↔ Scroll horizontally for more columns");
+      const original={cue,tabindex:wrap.getAttribute("tabindex"),role:wrap.getAttribute("role"),label:wrap.getAttribute("aria-label")};
+      scrollCueStates.set(wrap,original);
+      wrap.prepend(cue);
+      if(original.tabindex===null)wrap.tabIndex=0;
+      if(original.role===null)wrap.setAttribute("role","region");
+      if(original.label===null)wrap.setAttribute("aria-label","Scrollable data table; more columns horizontally");
+    }else if(overflow&&previous&&!previous.cue.isConnected){wrap.prepend(previous.cue);}
+    else if(!overflow&&previous){
+      previous.cue.remove();
+      for(const [attr,value] of [["tabindex",previous.tabindex],["role",previous.role],["aria-label",previous.label]]){
+        if(value===null)wrap.removeAttribute(attr);else wrap.setAttribute(attr,value);
+      }
+      scrollCueStates.delete(wrap);
+    }
+  }
+  function enhanceScrollableTables(scope=document) {
+    for(const wrap of scope.querySelectorAll(".data-table,.phy-plot-table-wrap"))updateScrollableTable(wrap);
+  }
+  function watchScrollableTables() {
+    const app=document.getElementById("app");if(!app)return;
+    let pending=false;
+    const schedule=()=>{if(pending)return;pending=true;window.requestAnimationFrame(()=>{pending=false;enhanceScrollableTables(app);});};
+    if(typeof MutationObserver==="function"){
+      const obs=new MutationObserver(schedule);obs.observe(app,{childList:true,subtree:true});
+    }
+    app.addEventListener("toggle",schedule,true);
+    window.addEventListener("resize",schedule);
+    schedule();
+  }
   function mount(container,spec) {
     if(!container||typeof container.replaceChildren!=="function")throw new Error("Mount requires a DOM element.");
     const data=normalizeSpec(spec); const prior=controllers.get(container); if(prior)prior.destroy();
@@ -190,6 +320,7 @@
     for(const s of data.series){if(s.legendGroup&&seenLegendGroups.has(s.legendGroup))continue;if(s.legendGroup)seenLegendGroups.add(s.legendGroup);const li=node("li","phy-plot-legend-item");const sw=node("span","phy-plot-swatch");sw.style.backgroundColor=s.color;sw.setAttribute("aria-hidden","true");append(li,sw,node("span","",s.legendGroup||s.name)); legend.appendChild(li);}
     if(data.hasUpper)legend.appendChild(node("li","phy-plot-bound-legend","▽ Upper limit · not an observed point"));
     root.appendChild(legend);
+    if(data.caption)root.appendChild(node("p","phy-plot-caption",data.caption));
     const visual=node("div","phy-plot-visual"); root.appendChild(visual);
     const status=node("p","phy-plot-status");status.setAttribute("role","status");root.appendChild(status);
     const notes=[];
@@ -201,7 +332,7 @@
     if(notes.length)root.appendChild(node("p","phy-plot-notice",notes.join(" ")));
     const controls=node("div","phy-plot-controls"); controls.setAttribute("aria-label","Chart viewport controls");
     const buttons=node("div","phy-plot-button-row");
-    let current={...data.defaultWindow}, expanded=false, observer=null, resizeRaf=null, destroyed=false,lastWidth=-1,lastHeight=-1,lastVisible=[];
+    let current={...data.defaultWindow}, expanded=false, observer=null, resizeRaf=null, destroyed=false,lastWidth=-1,lastHeight=-1,lastVisible=[],signature=null;
     function makeButton(label,tooltip,handler){const b=node("button","phy-plot-button",label);b.type="button";b.title=tooltip;b.setAttribute("aria-label",tooltip);b.addEventListener("click",handler);buttons.appendChild(b);return b;}
     makeButton("Zoom in","Zoom in around window center",()=>scaleWindow(0.65));
     makeButton("Zoom out","Zoom out around window center",()=>scaleWindow(1/0.65));
@@ -225,6 +356,18 @@
     function change(w){try{validateInternal(w,data.log);current={...w};syncFields();redraw();return true;}catch(ex){status.textContent=String(ex.message||ex);status.classList.add("phy-plot-error");return false;}}
     function setWindow(w){return change(internalWindow(w,data.log));}
     function getWindow(){return actualWindow(current,data.log);}
+    function getSignature(){return signature||(signature=plotSignature(data));}
+    function snapshot(){return {signature:getSignature(),window:getWindow(),detailsOpen:details.open,expanded};}
+    function restore(state,options={}){
+      if(!state||typeof state!=="object")return false;
+      let matched=false;
+      if(state.signature===getSignature()&&state.window){
+        try{matched=setWindow(state.window);}catch(ex){matched=false;}
+      }
+      if(typeof state.detailsOpen==="boolean"){details.open=state.detailsOpen;if(details.open)renderTable();}
+      if(options.restoreExpanded&&state.expanded&&matched)setExpanded(true);
+      return matched;
+    }
     function reset(){return change({...data.defaultWindow});}
     function scaleWindow(factor){const w=current;const dx=w.xmax-w.xmin,dz=w.zmax-w.zmin,cx=w.xmin+dx/2,cz=w.zmin+dz/2;change({xmin:cx-dx*factor/2,xmax:cx+dx*factor/2,zmin:cz-dz*factor/2,zmax:cz+dz*factor/2});}
     function pan(x,z){const w=current,dx=(w.xmax-w.xmin)*x,dz=(w.zmax-w.zmin)*z;change({xmin:w.xmin+dx,xmax:w.xmax+dx,zmin:w.zmin+dz,zmax:w.zmax+dz});}
@@ -232,28 +375,30 @@
     expand.addEventListener("click",()=>setExpanded(!expanded));
     root.addEventListener("keydown",e=>{if(e.key==="Escape"&&expanded){e.preventDefault();setExpanded(false);expand.focus();}});
     function renderTable(){
-      tablewrap.replaceChildren();if(!lastVisible.length){tablewrap.appendChild(node("p","", "No point centres inside the current window."));return;}
+      tablewrap.replaceChildren();if(!lastVisible.length){tablewrap.appendChild(node("p","", "No point centres inside the current window."));updateScrollableTable(tablewrap);return;}
       const shown=lastVisible.slice(0,250);const table=node("table","phy-plot-table");const thead=node("thead");const tr=node("tr");for(const k of ["Series","X","Y","Lower","Upper","Meaning"])tr.appendChild(node("th","",k));thead.appendChild(tr);table.appendChild(thead);
       const tbody=node("tbody");for(const item of shown){const p=item.p, row=node("tr");for(const s of [item.s.name,fmt(p.x,12),fmt(p.y,12),p.lo===null?"—":fmt(p.lo,12),p.hi===null?"—":fmt(p.hi,12),(p.marker==="upper"?"Upper limit": "Point")+(p.label?": "+p.label:"")])row.appendChild(node("td","",s));tbody.appendChild(row);}table.appendChild(tbody);tablewrap.appendChild(table);
       if(lastVisible.length>shown.length)tablewrap.appendChild(node("p","phy-plot-hint","First "+shown.length+" of "+lastVisible.length+" visible values listed; all are plotted. Zoom to inspect additional points."));
+      updateScrollableTable(tablewrap);
     }
     function redraw(){
       if(destroyed)return;
       const box=visual.getBoundingClientRect();const measured=Math.round(box.width||root.clientWidth||container.clientWidth||640);
-      const width=Math.max(260,Math.min(1400,measured));
-      const height=expanded?Math.max(330,Math.min(700,(window.innerHeight||700)-250)):Math.max(270,Math.min(470,Math.round(width*.61)));
-      lastWidth=measured;lastHeight=height;
-      const g=geometry(width,height,current,data.mode);
-      const w=current, px=x=>g.x+(x-w.xmin)/(w.xmax-w.xmin)*g.w, py=z=>g.y+g.h-(z-w.zmin)/(w.zmax-w.zmin)*g.h;
-      const inside=(p)=>p.x>=w.xmin&&p.x<=w.xmax&&p.z>=w.zmin&&p.z<=w.zmax;
-      const svg=svgNode("svg",{viewBox:`0 0 ${width} ${height}`,width:"100%",height,"role":"img","aria-label":data.title+"; "+data.xLabel+" versus "+data.yLabel+(data.log?", logarithmic Y":"")});
+      const width=Math.max(180,Math.min(1400,measured));
+      const requestedHeight=expanded?Math.max(330,Math.min(700,(window.innerHeight||700)-250)):Math.max(270,Math.min(470,Math.round(width*.61)));
+      const w=current;
+      const svg=svgNode("svg",{viewBox:`0 0 ${width} ${requestedHeight}`,width:"100%",height:requestedHeight,"role":"img","aria-label":data.title+"; "+data.xLabel+" versus "+data.yLabel+(data.log?", logarithmic Y":"")});
       append(svg,svgNode("title",{},data.title),svgNode("desc",{},data.mode==="iq"?"I and Q rendered at equal scale. Use viewport controls to zoom or pan.":"Use viewport controls to zoom or pan. "+notes.join(" ")));
+      visual.replaceChildren(svg);
+      const layout=plotLayout(svg,width,requestedHeight,w,data);
+      const {height,g,xTicks,zt,yvals,yprec,xLines,yLines,horizontalY,xCaptionCenter}=layout;
+      svg.setAttribute("viewBox",`0 0 ${width} ${height}`);svg.setAttribute("height",String(height));
+      lastWidth=measured;lastHeight=height;
+      const px=x=>g.x+(x-w.xmin)/(w.xmax-w.xmin)*g.w, py=z=>g.y+g.h-(z-w.zmin)/(w.zmax-w.zmin)*g.h;
+      const inside=(p)=>p.x>=w.xmin&&p.x<=w.xmax&&p.z>=w.zmin&&p.z<=w.zmax;
       const defs=svgNode("defs"),clip=svgNode("clipPath",{id:uid});clip.appendChild(svgNode("rect",{x:g.x,y:g.y,width:g.w,height:g.h}));defs.appendChild(clip);svg.appendChild(defs);
       svg.appendChild(svgNode("rect",{x:g.x,y:g.y,width:g.w,height:g.h,class:"phy-plot-bg"}));
-      const xt=linearTicks(w.xmin,w.xmax,Math.max(2,Math.min(7,Math.floor(g.w/82)+1)));
-      const zt=yTicks(w.zmin,w.zmax,Math.max(2,Math.min(7,Math.floor(g.h/47)+1)),data.log);
-      const yvals=data.log?zt.map(power10):zt, xprec=precisionFor(xt),yprec=precisionFor(yvals);
-      for(const t of xt){const x=px(t);if(!finite(x))continue;svg.appendChild(svgNode("line",{x1:x,x2:x,y1:g.y,y2:g.y+g.h,class:"phy-gridline"}));svg.appendChild(svgNode("text",{x,y:g.y+g.h+18,"text-anchor":"middle",class:"phy-axis-tick"},fmt(t,xprec)));}
+      for(const tick of xTicks){const x=tick.pos;if(!finite(x))continue;svg.appendChild(svgNode("line",{x1:x,x2:x,y1:g.y,y2:g.y+g.h,class:"phy-gridline"}));svg.appendChild(svgNode("text",{x:tick.center,y:g.y+g.h+18+(tick.row||0)*13,"text-anchor":"middle",class:"phy-axis-tick"},tick.formatted));}
       for(let i=0;i<zt.length;i++){const y=py(zt[i]);if(!finite(y))continue;svg.appendChild(svgNode("line",{x1:g.x,x2:g.x+g.w,y1:y,y2:y,class:"phy-gridline"}));svg.appendChild(svgNode("text",{x:g.x-8,y:y+4,"text-anchor":"end",class:"phy-axis-tick"},fmt(yvals[i],yprec)));}
       if(!data.log&&w.zmin<0&&w.zmax>0)svg.appendChild(svgNode("line",{x1:g.x,x2:g.x+g.w,y1:py(0),y2:py(0),class:"phy-zero-line"}));
       if(data.mode==="iq"&&w.xmin<0&&w.xmax>0)svg.appendChild(svgNode("line",{x1:px(0),x2:px(0),y1:g.y,y2:g.y+g.h,class:"phy-zero-line"}));
@@ -297,15 +442,19 @@
         }
       }
       svg.appendChild(plots);svg.appendChild(svgNode("rect",{x:g.x,y:g.y,width:g.w,height:g.h,class:"phy-plot-frame",fill:"none"}));
-      svg.appendChild(svgNode("text",{x:g.x+g.w/2,y:height-10,"text-anchor":"middle",class:"phy-axis-label"},data.xLabel));
-      const vy=g.y+g.h/2;svg.appendChild(svgNode("text",{x:15,y:vy,transform:`rotate(-90 15 ${vy})`,"text-anchor":"middle",class:"phy-axis-label"},data.yLabel+(data.log?" (log scale)":"")));
+      // Center a wrapped X caption over the frame when possible without
+      // allowing the complete caption or the unit suffix outside the SVG.
+      const xCaptionY=g.y+g.h+36+(xTicks.some(t=>t.row)?13:0);
+      multilineLabel(svg,xLines,xCaptionCenter,xCaptionY,"middle",{"aria-label":data.xLabel,"data-axis":"x"});
+      const yCaption=data.yLabel+(data.log?" (log scale)":"");
+      if(horizontalY)multilineLabel(svg,yLines,8,13,"start",{"aria-label":yCaption,"data-axis":"y"});
+      else {const vy=g.y+g.h/2;svg.appendChild(svgNode("text",{x:15,y:vy,transform:`rotate(-90 15 ${vy})`,"text-anchor":"middle",class:"phy-axis-label","data-axis":"y"},yCaption));}
       if(!data.valid)svg.appendChild(svgNode("text",{x:g.x+g.w/2,y:g.y+g.h/2,"text-anchor":"middle",class:"phy-plot-empty"},data.log?"No positive Y values to plot":"No plottable values"));
-      visual.replaceChildren(svg);
       status.classList.remove("phy-plot-error");status.textContent=lastVisible.length+" of "+data.valid+" plottable point centres in the current window."+(data.mode==="iq"?" Equal I/Q scale.":"")+(data.valid&&!lastVisible.length?" Reset view to return to the original domain.":"");
       if(details.open)renderTable();
     }
     function destroy(){if(destroyed)return;destroyed=true;if(observer)observer.disconnect();if(resizeRaf!==null)window.cancelAnimationFrame(resizeRaf);resizeRaf=null;if(controllers.get(container)===api)controllers.delete(container);if(root.parentNode===container)root.remove();}
-    const api={setWindow,getWindow,reset,setExpanded,destroy};
+    const api={setWindow,getWindow,reset,setExpanded,destroy,snapshot,restore};
     controllers.set(container,api);syncFields();redraw();
     // Defer any SVG mutation until the next animation frame. Drawing inside a
     // ResizeObserver callback can trigger Safari's undelivered-notification loop
@@ -322,7 +471,11 @@
     });observer.observe(visual);}
     return api;
   }
-  const api={mount,_test:{normalizeSpec,actualWindow,internalWindow,linearTicks,yTicks,geometry,fmt,validateInternal}};
+  const api={mount,snapshot:container=>controllers.get(container)?.snapshot()||null,restore:(container,state,options)=>controllers.get(container)?.restore(state,options)||false,enhanceScrollableTables,_test:{normalizeSpec,actualWindow,internalWindow,linearTicks,yTicks,geometry,fmt,validateInternal}};
   global.PhyPlot=api;
+  if(typeof document!=="undefined"){
+    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",watchScrollableTables,{once:true});
+    else watchScrollableTables();
+  }
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
 })(typeof window!=="undefined"?window:globalThis);

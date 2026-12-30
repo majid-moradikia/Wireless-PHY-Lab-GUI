@@ -501,11 +501,18 @@ function markCurrent(){
  }
 }
 function catalogMarkup(query){
- const terms=normalize(query).split(" ").filter(Boolean);
- const found=entries.filter(r=>terms.every(t=>normalize([r.label,r.id,r.group,r.step,r.keywords,r.status].join(" ")).includes(t)));
+ // Step and explicit phase are structured filters, not fuzzy substrings.
+ const stepTerms=[...String(query).matchAll(/\b(?:step\s+)?(\d+\.\d+)\b/gi)].map(m=>m[1]);
+ const phaseTerms=[...String(query).matchAll(/\bphase\s+(\d+)\b/gi)].map(m=>m[1]);
+ const terms=normalize(String(query).replace(/\b(?:step\s+)?\d+\.\d+\b/gi," ").replace(/\bphase\s+\d+\b/gi," ")).split(" ").filter(Boolean);
+ const found=entries.filter(r=>{
+  const phase=/^([0-9]+)\.[0-9]+$/.exec(r.step||"")?.[1];
+  return (!stepTerms.length||stepTerms.includes(r.step))&&(!phaseTerms.length||phaseTerms.includes(phase))&&terms.every(t=>normalize([r.label,r.id,(stepTerms.length||phaseTerms.length)?"":r.group,r.step,r.keywords,r.status].join(" ")).includes(t));
+ });
+ const filtering=!!String(query).trim();
  const out=groups.map(group=>{
   const rows=found.filter(r=>r.group===group);if(!rows.length)return "";
-  const open=terms.length>0||groupStates.get(group)===true||(!groupStates.has(group)&&rows.some(r=>r.id===route));
+  const open=filtering||groupStates.get(group)===true||(!groupStates.has(group)&&rows.some(r=>r.id===route));
   return '<details class="ux-catalog-group" data-ux-group="'+esc(group)+'" '+(open?'open':'')+'><summary>'+esc(group)+' <span class="ux-count">'+rows.length+'</span></summary><ul>'+rows.map(r=>'<li>'+(r.id?btn("nav",r.label,r.id,"ux-catalog-link",'data-ux-route="'+esc(r.id)+'" aria-label="'+esc((r.step?r.step+" · ":"")+r.label)+'"'):'<a class="ux-catalog-link" href="'+esc(r.href)+'">'+esc(r.label)+'</a>')+'<span class="ux-catalog-caption">'+esc((r.step?r.step+" · ":"")+r.status)+'</span></li>').join("")+'</ul></details>';
  }).join("");
  return {html:out||'<p class="note">No matching experiments. Try a broader topic, phase number, or acronym.</p>',count:found.length};
@@ -562,6 +569,7 @@ function overviewMarkup(){
  +'<div><h3>Open a recorded experiment</h3><p>Find a topic, compare actual measured cases, and inspect recorded signals. No arbitrary live Python execution in the browser.</p><button type="button" class="primary" data-ux-open aria-controls="ux-catalog" aria-expanded="false">Find experiment</button></div>'
  +'<div><h3>Learn engineering concepts</h3><p>Read formulas, experiments, assumptions and interview questions in the established learning guides.</p>'+btn("nav","Open Learning Center","learn","primary")+'</div></div></section>'
  +'<section class="panel"><h2>Common engineering tasks</h2><div class="ux-task-list">'+[
+ ["modulation","Start with modulation and mapping","Learn how bits become I/Q constellation symbols"],
  ["integrated","Trace a complete single-carrier link","Actual source, modulation, channel, receiver and performance"],
  ["budget","Analyze a physical link budget","Power, gains, loss, noise and margin"],
  ["codedofdm","Compare coded OFDM adaptive MCS","Actual reliability and goodput across recorded policies"],

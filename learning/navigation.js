@@ -47,7 +47,7 @@
       return [...group.querySelectorAll(".tile")].map(card => {
         const heading = card.querySelector("h3").textContent;
         const step = heading.match(/^\d+\.\d+/)?.[0] || "";
-        return { card, search:normal(heading+" "+title+" "+(aliases[step]||"")) };
+        return { card, step, search:normal(heading+" "+title+" "+(aliases[step]||"")), topic:normal(heading+" "+(aliases[step]||"")) };
       });
     });
     let previousActive = false;
@@ -68,15 +68,18 @@
       } catch (_) {}
     }
     function update() {
-      const terms = normal(query.value).split(/\s+/).filter(Boolean);
+      const raw=query.value;
+      const steps=[...raw.matchAll(/\b(?:step\s+)?(\d+\.\d+)\b/gi)].map(m=>m[1]);
+      const phases=[...raw.matchAll(/\bphase\s+(\d+)\b/gi)].map(m=>m[1]);
+      const terms=normal(raw.replace(/\b(?:step\s+)?\d+\.\d+\b/gi," ").replace(/\bphase\s+\d+\b/gi," ")).split(/\s+/).filter(Boolean);
       const selected = phase.value;
-      const active = terms.length>0 || selected!=="all";
+      const active = !!raw.trim() || selected!=="all";
       let total=0;
       groups.forEach((group,i) => {
-        const eligible = selected==="all" || selected===group.dataset.phase;
+        const eligible = (selected==="all" || selected===group.dataset.phase)&&(!phases.length||phases.includes(group.dataset.phase));
         let count=0;
         for (const entry of cards[i]) {
-          const match=eligible && terms.every(term => entry.search.includes(term));
+          const match=eligible && (!steps.length||steps.includes(entry.step)) && terms.every(term => ((steps.length||phases.length||selected!=="all")?entry.topic:entry.search).includes(term));
           entry.card.hidden=!match;
           if(match)count++;
         }
