@@ -79,3 +79,6 @@ Step 7.6 (#mimo) adds 56 finite actual Python replay conditions for a single-use
 
 
 Step 7.7 (#mimoofdm) adds practical pilot-trained single-user normalized MIMO-OFDM replay cases. Actual time-domain multi-antenna multipath propagation, receiver noise, CP removal, FFT, pilot-based CSI and per-tone spatial equalization are traced. Perfect FFT timing and block-static channels are explicitly idealized; insufficient CP yields actual residual ISI/ICI. Simulated true CSI is a reference, not a practical estimator. Training time, guard carriers, CP, independent payload/CRC and transmit energy are counted. Private engine/notebooks/tests remain private.
+
+
+Step 7.8 (#codedmimo) adds a finite actual Python replay of normalized single-user coded 2×2 MIMO-OFDM and causal transmission-mode selection, comparing fixed and adaptive policy performance under matched channel and noise innovations. Training, payload, coding, feedback assumptions, cyclic prefixes, and airtime are accounted for in the guide. Inspect same-frame actual arrays and recorded feedback/decision history. No arbitrary on-the-fly Python simulation, hardware validation, standards compliance, HARQ or multiuser scheduling is claimed. Private engine/notebooks/tests remain private.
