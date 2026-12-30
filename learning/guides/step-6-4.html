@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 6.4 · Interleaving and burst-error resilience</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header><main><article>
+<h1>Step 6.4 · Interleaving and burst-error resilience</h1>
+<p>When a bad wireless interval lasts several symbols, adjacent parity observations may all be unreliable. Interleaving rearranges when coded bits travel. The receiver restores their original order before decoding. It adds no parity and cannot repair a bit on its own; it redistributes unreliable evidence seen by the error-correcting code.</p>
+<p>Prerequisites: <a href="step-6-1.html">CRC</a>, <a href="step-6-2.html">convolutional encoding</a>, <a href="step-6-3.html">signed LLRs and soft Viterbi</a>. This normalized symbol-rate experiment assumes coherent unit gain, known variance state, independent frames and perfect synchronization. It is not a measured interferer, hardware or standards validation.</p>
+<div class="actions"><a class="button" href="../../index.html#interleaving">Open integrated interleaving workspace</a><a class="button secondary" href="../index.html">Learning guides</a></div>
+<h2>1. Actual complete chain, three permutations</h2>
+<p>48 source bits → CRC-16/CCITT-FALSE → K−1 zero tail → mother convolutional code → optional puncturing → <strong>interleave retained coded bits</strong> → optional QPSK map pad → unit-energy mapper → state-conditioned complex Gaussian noise → state-conditioned bit LLR → remove pad → <strong>undo permutation on LLRs</strong> → restore neutral evidence at punctures → soft Viterbi → remove tail and check CRC.</p>
+<p>K3 octal generators (7,5), K7 (133,171). Rate 1/2 retains both parity bits; rate 2/3 alternates [1,1],[1,0]. Three depths 1 (identity), 4 and 8 share the source, FEC, puncturing, symbol count, state sequence and actual noise samples for each paired frame. Different mapper order means different transmitted and received IQ. The receiver knows the deterministic permutation and variance state, not source truth or the actual noise sample.</p>
+<h2>2. Reversible ragged block</h2>
+<p>Fill D rows with C=ceil(n/D) columns, where n is retained coded-bit count. Write row by row; read column by column, skipping empty cells. Index p<sub>j</sub> identifies the encoder-order bit sent at transmitted index j. Its inverse q<sub>i</sub> identifies where encoder bit i was sent:</p>
+<div class="formula">t<sub>j</sub>=c<sub>p<sub>j</sub></sub>, &nbsp; q<sub>p<sub>j</sub></sub>=j, &nbsp; c<sub>i</sub>=t<sub>q<sub>i</sub></sub></div>
+<p>Illustration, not a measured frame: n=10, D=4, C=3.</p>
+<table><thead><tr><th>Column 0</th><th>Column 1</th><th>Column 2</th></tr></thead><tbody><tr><td>0</td><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td><td>5</td></tr><tr><td>6</td><td>7</td><td>8</td></tr><tr><td>9</td><td>—</td><td>—</td></tr></tbody></table>
+<p>Transmit order [0,3,6,9,1,4,7,2,5,8]. Three unreliable adjacent transmitted observations 0,1,2 land at encoder positions 0,3,6. The inverse retrieves every original index exactly. Depth 1 leaves order unchanged; empty cells are <em>not</em> transmitted. Depth is row count, not a guaranteed burst span or correction limit.</p>
+<div class="formula">L<sub>i</sub><sup>enc</sup>=L<sub>q<sub>i</sub></sub><sup>tx</sup></div>
+<p>Restore signed reliability, not just hard bits. In QPSK both component bits share a symbol variance state; deinterleaving can separate them into different encoder locations. Compare actual state runs, observed hard error runs and restored errors; a bad state is not automatically a wrong bit.</p>
+<h2>3. Same mean noise power; different correlation</h2>
+<p>S<sub>k</sub> is good (G) or bad (B) at symbol k. Both models start in stationary distribution with bad fraction π<sub>B</sub>=0.15. The iid reference draws independently at each symbol. The burst channel uses a first-order Markov chain:</p>
+<div class="formula">p<sub>BG</sub>=1/8, &nbsp; p<sub>GB</sub>=π<sub>B</sub>p<sub>BG</sub>/(1−π<sub>B</sub>)≈0.022059</div>
+<p>Mean infinite-chain bad run is 8 symbols in burst mode versus 1/0.85≈1.176 in iid. Finite frame boundaries clip runs. Lag-h state-indicator correlation is (1−p<sub>GB</sub>−p<sub>BG</sub>)<sup>h</sup>. Both have same stationary occupancy but different temporal correlation. This is a generic symbol-noise model, not measured interference duration.</p>
+<p>Bad/good variance ratio R=25, not amplitude ratio. Use ensemble mean complex noise variance N<sub>0</sub>:</p>
+<div class="formula">N<sub>G</sub>=N<sub>0</sub>/[(1−π<sub>B</sub>)+π<sub>B</sub>R], &nbsp; N<sub>B</sub>=RN<sub>G</sub></div>
+<div class="formula">r<sub>k</sub>=x<sub>k</sub>+√(N<sub>S<sub>k</sub></sub>/2)(z<sub>I,k</sub>+jz<sub>Q,k</sub>), &nbsp; z<sub>I</sub>,z<sub>Q</sub> standard normal</div>
+<p>Independent proper complex Gaussian draws conditioned on state. Expected noise power per symbol N<sub>0</sub> matches across models; actual finite-frame power and occupancy may vary. Do not renormalize each realization.</p>
+<h2>4. Restore evidence before Viterbi</h2>
+<p>Bit-channel LLR with known variance state, equiprobable bits, and normalized coherent BPSK (A=1) or Gray QPSK (A=1/√2, I then Q):</p>
+<div class="formula">L<sub>k,d</sub>=log[p(r|b=1,S<sub>k</sub>)/p(r|b=0,S<sub>k</sub>)]=4Ar<sub>k,d</sub>/N<sub>S<sub>k</sub></sub></div>
+<p>Positive favors 1; variance is greater in bad states, so the same observed amplitude gets a smaller magnitude. State knowledge is ideal. Real receivers must estimate variances; substituting average N<sub>0</sub> is not matched to the mixture channel.</p>
+<p>Remove map pad, invert the interleaver, then restore mother-code punctures as zero LLR (neutral). Do not invert the puncture mask or put a known zero bit at a missing observation. Use Step 6.3 relative likelihood costs max(0,L) for candidate bit 0 and max(0,−L) for candidate bit 1 in the trellis. Zero boundaries correspond to the real tail inputs; CRC gates the candidate and only the evaluator checks truth.</p>
+<h2>5. Matched energy and measurements</h2>
+<p>Each branch keeps the same bit and symbol count including overhead. N<sub>s</sub> denotes actual transmitted symbols, including alignment pad; E<sub>s</sub>=1:</p>
+<div class="formula">E<sub>b,payload</sub>=N<sub>s</sub>/48, &nbsp; γ<sub>s</sub>=(48/N<sub>s</sub>)γ<sub>b,payload</sub>, &nbsp; N<sub>0</sub>=1/γ<sub>s</sub></div>
+<p>Depth changes neither airtime in symbols nor realized noise energy. Different modulation/rate can change symbol count. Buffering can delay transmission and decoding and costs memory; this experiment does not assign real implementation or queueing delay.</p>
+<p>Raw coded BER counts hard errors among retained coded bits, excluding pad. Reordering observed errors preserves count, but different mapped bits on the same additive samples may produce different hard error counts across depths. Inspect longest error runs in transmitted and restored order. Candidate BER includes every candidate bit, even CRC rejects. With C correctly accepted payloads in J frames:</p>
+<div class="formula">P<sub>fail</sub>=1−C/J, &nbsp; η=48C/(J N<sub>s</sub>) correct bits per transmitted symbol</div>
+<p>Truth-delivery PER includes CRC rejection and incorrect acceptance. Goodput charges all attempts and all transmitted symbols. Correlated bit errors require frame-aware uncertainty; observed zero errors do not prove zero risk. Interleaving can help burst resilience without reducing raw BER, but deeper isn't always better. Under iid BPSK noise law is permutation-invariant; QPSK pairs share state even with iid <em>symbol</em> states.</p>
+<!-- BENCHMARK_START -->
+<p>Actual finite catalogue: 112 modulation/profile/rate/channel/energy conditions, 1,024 paired frames per condition on seven source-payload Eb/N0 values from −2 to 10 dB. That is 114,688 condition-frame observations and 344,064 paired interleaver-frame attempts—not that many independent sources or noise draws. Rows below are selected from actual replay.</p>
+<table><thead><tr><th>Configuration</th><th>Payload Eb/N0 (dB)</th><th>Interleaver</th><th>Raw coded BER</th><th>Candidate BER</th><th>Correct / 1024</th><th>Truth PER</th><th>Useful bits/sym</th></tr></thead>
+<tbody>
+<tr><td>BPSK K3 1/2 · burst</td><td>4</td><td>Identity</td><td>0.045758</td><td>0.017761</td><td>634 / 1024</td><td>0.380859</td><td>0.22514</td></tr>
+<tr><td>BPSK K3 1/2 · burst</td><td>4</td><td>Depth 4</td><td>0.045758</td><td>0.001994</td><td>959 / 1024</td><td>0.063477</td><td>0.34055</td></tr>
+<tr><td>BPSK K3 1/2 · burst</td><td>4</td><td>Depth 8</td><td>0.044937</td><td>0.000671</td><td>1012 / 1024</td><td>0.011719</td><td>0.35938</td></tr>
+<tr><td>BPSK K3 1/2 · iid</td><td>4</td><td>Identity</td><td>0.044374</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.36364</td></tr>
+<tr><td>BPSK K3 1/2 · iid</td><td>4</td><td>Depth 4</td><td>0.044530</td><td>0.000020</td><td>1023 / 1024</td><td>0.000977</td><td>0.36328</td></tr>
+<tr><td>BPSK K3 1/2 · iid</td><td>4</td><td>Depth 8</td><td>0.044559</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.36364</td></tr>
+<tr><td>QPSK K7 2/3 · burst</td><td>4</td><td>Identity</td><td>0.040867</td><td>0.030477</td><td>743 / 1024</td><td>0.274414</td><td>0.65713</td></tr>
+<tr><td>QPSK K7 2/3 · burst</td><td>4</td><td>Depth 4</td><td>0.040774</td><td>0.012777</td><td>972 / 1024</td><td>0.050781</td><td>0.85967</td></tr>
+<tr><td>QPSK K7 2/3 · burst</td><td>4</td><td>Depth 8</td><td>0.040867</td><td>0.017090</td><td>971 / 1024</td><td>0.051758</td><td>0.85879</td></tr>
+<tr><td>QPSK K7 2/3 · iid</td><td>4</td><td>Identity</td><td>0.038774</td><td>0.000102</td><td>1022 / 1024</td><td>0.001953</td><td>0.90389</td></tr>
+<tr><td>QPSK K7 2/3 · iid</td><td>4</td><td>Depth 4</td><td>0.039825</td><td>0.000142</td><td>1023 / 1024</td><td>0.000977</td><td>0.90478</td></tr>
+<tr><td>QPSK K7 2/3 · iid</td><td>4</td><td>Depth 8</td><td>0.039202</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.90566</td></tr>
+</tbody></table>
+<p>At BPSK K3 rate 1/2 burst mode, 4 dB source Eb/N0, the mean frame-longest bad-state bit run in physical order is 12.121. Identity/depth 4/depth 8 restore runs of 12.121/3.618/2.287 bits. Raw hard BER remains close (0.045758/0.045758/0.044937), but exact accepted frame counts are 634/959/1012 out of 1,024 and candidate BER is 0.017761/0.001994/0.000671. Under matched iid symbol states, exact deliveries are 1024/1023/1024 out of 1,024; finite zero failures are not proof of zero population failure. The burst result illustrates redistribution of weak evidence rather than an increase in transmitted redundancy.</p>
+<!-- BENCHMARK_END -->
+<h2>6. Explore the actual chain</h2>
+<ol><li>Start BPSK K3 rate 1/2 at 4 dB source-payload Eb/N0 and burst mode. Compare depths 1/4/8. Locate a shared bad interval, trace actual permutation destinations and restored LLRs.</li><li>Compare candidate payload, CRC and truth delivery for the same frame. Use ensemble outcomes; one frame is not a BER estimate.</li><li>Switch to QPSK K7 rate 2/3. Verify I/Q share state, any pad is removed before inversion, and punctures get zero LLR.</li><li>Hold modulation/code/energy fixed while switching iid and burst states. Compare runs, raw vs payload BER, truth-PER and useful goodput.</li><li>Compare actual −2 to 10 dB sweeps. Test rather than assume monotonic improvement. A horizontal shift at a common attainable error target—not an arbitrary vertical difference—measures coding/system gain.</li></ol>
+<h2>Interview practice</h2>
+<details><summary>Why interleave with FEC already present?</summary><p>A finite-memory code can struggle with consecutive bad parity observations. Reordering redistributes a localized interval across separated decoder positions, but adds no parity and by itself corrects nothing.</p></details>
+<details><summary>Where does the inverse belong?</summary><p>After removing pad, inverse-permute signed LLRs, then restore neutral puncture evidence. The trellis needs original codeword positions.</p></details>
+<details><summary>Why compare an iid reference?</summary><p>Match stationary bad occupancy and mean variance but change state correlation. BPSK iid symbol observations are exchangeable; QPSK pairs share state and pairing may change even with iid symbol states.</p></details>
+<details><summary>Why state-conditioned reliability?</summary><p>Matched LLR 4Ay/N<sub>state</sub> gives less weight at the same amplitude for larger variance. Variance estimation is needed in real hardware.</p></details>
+<details><summary>Does deeper interleaving cost airtime?</summary><p>A pure permutation adds no transmitted bits, but may require block buffering and delay. Measure these costs together with packet outcomes.</p></details>
+<details><summary>How do you validate resilience?</summary><p>Check permutation/inverse, pad and puncture order, paired energy, actual state and error runs, raw versus candidate BER, CRC/PER, goodput and frame-level uncertainty. Use independent trial frames.</p></details>
+<p>Actual finite replay catalogue, not hardware, standard compliance, real interference or coded OFDM. LDPC and polar coding are later work.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 6.4 · Interleaving and burst-error resilience</footer></body></html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 6.5 · LDPC coding and iterative decoding</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header><main><article>
+<h1>Step 6.5 · Low-density parity-check (LDPC) coding and iterative decoding</h1>
+<p>LDPC represents overlapping parity constraints. Rather than choosing one best trellis path as in Viterbi decoding, the receiver passes soft evidence between bit nodes and parity-check nodes. A reliable observation can help correct an uncertain bit by contributing to a shared parity equation.</p>
+<p>Prerequisites: <a href="step-6-1.html">CRC and block codes</a>, <a href="step-6-3.html">soft LLRs</a>, and <a href="step-6-4.html">correlated-noise channel</a>. Fixed sparse educational codes, coherent normalized symbol-rate experiment, not standard Wi-Fi/5G NR/DVB-S2 LDPC or hardware performance.</p>
+<div class="actions"><a class="button" href="../../index.html#ldpc">Open integrated LDPC workspace</a><a class="button secondary" href="../index.html">Learning guides</a></div>
+<h2>1. Actual connected chain</h2>
+<p>48 source bits → CRC-16/CCITT-FALSE → 64 information bits → systematic LDPC encoder → 128 or 96 coded bits → unit-energy BPSK/Gray QPSK → AWGN or known-state burst noise → signed LLR → flooding iterative decoder → 64 candidate information bits → syndrome and CRC gate. The receiver does not know original bits or actual noise.</p>
+<p>Nominal FEC rates 1/2 (128,64) and 2/3 (96,64), effective source-payload rate 48/n after including CRC overhead. No tail, puncture, interleaver or mapper pad here. A separate evaluator compares delivered payload to original.</p>
+<h2>2. Systematic encoding in GF(2)</h2>
+<p>H has m=n−k rows and n columns, k=64. Each row is a parity equation over GF(2) (sum modulo two, XOR). H=[A,B] and a valid codeword c=[u,p] satisfies Hc<sup>T</sup>=0. A has three ones in each column; the deterministic balanced construction avoids repeated row pairs, including those from B, so there are no length-four graph cycles. B is lower bidiagonal with ones on its main diagonal and first lower subdiagonal. It is invertible, so the m checks are independent and the code dimension is n−m=k:</p>
+<div class="formula">Bp<sup>T</sup>=Au<sup>T</sup>, &nbsp; p<sub>0</sub>=(Au<sup>T</sup>)<sub>0</sub>, &nbsp; p<sub>i</sub>=(Au<sup>T</sup>)<sub>i</sub> ⊕ p<sub>i−1</sub></div>
+<div class="formula">G=[I<sub>k</sub>,(B<sup>−1</sup>A)<sup>T</sup>], &nbsp; c=uG, &nbsp; HG<sup>T</sup>=0</div>
+<p>Inverse over GF(2), not ordinary floating-point inversion. H is sparse; G need not be. Inspect actual row/column degrees; absence of four-cycles alone is no decoding guarantee.</p>
+<p><strong>Illustrative small code, not a measured laboratory profile:</strong> k=3, m=3, u=[1,0,1].</p>
+<table><thead><tr><th>A (information)</th><th>B (parity)</th><th>Au<sup>T</sup></th><th>p</th></tr></thead><tbody><tr><td>1 1 0</td><td>1 0 0</td><td>1</td><td>1</td></tr><tr><td>0 0 1</td><td>1 1 0</td><td>1</td><td>0</td></tr><tr><td>1 0 0</td><td>0 1 1</td><td>1</td><td>1</td></tr></tbody></table>
+<p>c=[1,0,1,1,0,1] has zero syndrome. Flipping one bit can give non-zero syndrome.</p>
+<h2>3. Match the channel and the sign convention</h2>
+<p>Both decoders see the same payload, channel state and noise samples for each paired condition. Unit symbol energy, N<sub>s</sub>=n/b symbols (b=1 BPSK, b=2 QPSK). Charge all CRC/code overhead:</p>
+<div class="formula">E<sub>b,payload</sub>=N<sub>s</sub>/48, &nbsp; γ<sub>s</sub>=(48/N<sub>s</sub>)γ<sub>b,payload</sub>, &nbsp; N<sub>0</sub>=1/γ<sub>s</sub></div>
+<p>AWGN has complex variance N<sub>0</sub> (component variance N<sub>0</sub>/2). Burst mode reuses stationarity π<sub>B</sub>=.15 with mean bad run 8 symbols, p<sub>BG</sub>=1/8 and p<sub>GB</sub>=π<sub>B</sub>p<sub>BG</sub>/(1−π<sub>B</sub>). Good and bad variances preserve mean N<sub>0</sub>:</p>
+<div class="formula">N<sub>G</sub>=N<sub>0</sub>/(1−π<sub>B</sub>+25π<sub>B</sub>), &nbsp; N<sub>B</sub>=25N<sub>G</sub></div>
+<p>QPSK component bits share variance state. Finite noise energy/occupancy vary; do not normalize each realization. AWGN/burst changes both marginal variance distribution and time correlation, unlike Step 6.4’s matched iid-mixture reference.</p>
+<p><strong>Sign changes deliberately:</strong> Steps 6.3–6.4 use log[p(y|1)/p(y|0)], positive favors 1. Here λ=log[p(y|0)/p(y|1)], positive favors 0. The mapper sends bit 0 at −A and bit 1 at +A: A=1 BPSK, 1/√2 per QPSK component (I then Q).</p>
+<div class="formula">λ<sub>i</sub>=−4Ay<sub>k,d</sub>/N<sub>S<sub>k</sub></sub></div>
+<p>AWGN uses N<sub>0</sub>. Known burst state is an ideal matched receiver assumption. Hard bit=1 if λ&lt;0, otherwise 0 including ties. Initial decoder input and q/r messages clip to ±30; posterior is the unclipped sum.</p>
+<h2>4. Tanner graph and iterative messages</h2>
+<p>Variable nodes represent bits; check nodes represent H rows. Edge (i,j) exists where H<sub>ji</sub>=1. N(j) lists variables connected to check j; M(i) lists checks connected to variable i. Check nodes enforce even XOR; variables combine channel evidence and messages.</p>
+<p>Initialize variable-to-check q<sub>i→j</sub> to clipped λ<sub>i</sub>; iteration 0 is channel-only. Flooding sum-product (SPA) updates all check-to-variable messages from prior variable messages:</p>
+<div class="formula">r<sub>j→i</sub>=2 atanh[∏<sub>ℓ∈N(j), ℓ≠i</sub> tanh(q<sub>ℓ→j</sub>/2)]</div>
+<p>Normalized min-sum (NMS) approximates SPA magnitude by the smallest incoming magnitude scaled by 0.8 and preserves the sign product:</p>
+<div class="formula">r<sub>j→i</sub>≈0.8 · ∏<sub>ℓ∈N(j), ℓ≠i</sub> sgn(q<sub>ℓ→j</sub>) · min<sub>ℓ∈N(j), ℓ≠i</sub>|q<sub>ℓ→j</sub>|</div>
+<p>Example: given other-neighbor messages [+2,−1], SPA≈−0.735 and NMS=−0.8. Both favor bit 1 at the destination to maintain even parity. Included zero magnitude gives neutral evidence. The outgoing edge excludes the target input to avoid immediate double-counting.</p>
+<div class="formula">L<sub>i</sub><sup>(t)</sup>=λ<sub>i,clip</sub>+∑<sub>j∈M(i)</sub>r<sub>j→i</sub><sup>(t)</sup></div>
+<div class="formula">q<sub>i→j</sub><sup>(t+1)</sup>=clip[λ<sub>i,clip</sub>+∑<sub>h∈M(i), h≠j</sub>r<sub>h→i</sub><sup>(t)</sup>]</div>
+<p>Posterior combines all checks; outgoing extrinsic message excludes destination check. SPA's mathematical update is exact on a tree with matched likelihoods, but clipping and graph cycles mean the later beliefs need not remain independent or exact. NMS reduces nonlinear arithmetic; measured cost depends on implementation.</p>
+<h2>5. Stopping does not establish truth</h2>
+<p>At each iteration form hard candidate ĉ and syndrome Hĉ<sup>T</sup>. Stop at zero syndrome (including iteration 0), otherwise at maximum iterations. Stopped frames stay unchanged at larger budgets. An unsatisfied check is not one wrong bit. A zero syndrome may correspond to a <em>wrong</em> legal codeword. CRC or true source bits never steer decoding.</p>
+<p>At cap 0, 1, 5, 10 or 20, accept only when syndrome is zero and the real CRC of the candidate passes. Correct delivery additionally checks true payload equality, evaluator-only. More iterations do not guarantee better results: loopy decoding can stall, oscillate or converge incorrectly.</p>
+<h2>6. Calibrated comparisons</h2>
+<p>Raw coded hard BER measures channel-only errors over all n coded positions. Candidate BER counts every attempted payload bit including rejected frames. Let C correctly accepted among J frames:</p>
+<div class="formula">P<sub>fail</sub>=1−C/J, &nbsp; η=48C/(JN<sub>s</sub>) correct bits per transmitted symbol</div>
+<p>Truth PER includes syndrome/CRC rejection and wrong accepted payloads. Goodput charges every attempt. Actual iterations or graph edge updates are algorithmic work, not measured latency or energy. Compare paired conditions and frame-aware uncertainty; finite observed zero errors do not establish zero population risk.</p>
+<!-- BENCHMARK_START -->
+<p>Actual finite catalogue: 56 modulation/rate/channel/energy conditions, 512 paired frames per condition across seven source-payload Eb/N0 values from −2 to 10 dB. This is 28,672 condition-frame observations and 57,344 algorithm-frame trajectories, not independent samples across algorithms or iteration caps. Caps are checkpoints. These four selected conditions are all at 4 dB source-payload Eb/N0.</p>
+<table><thead><tr><th>Configuration</th><th>Cap</th><th>Decoder</th><th>Raw coded BER</th><th>Candidate BER</th><th>Correct / 512</th><th>Truth PER</th><th>Useful bits/sym</th><th>Mean rounds</th></tr></thead>
+<tbody>
+<tr><td>BPSK 1/2 · AWGN</td><td>1</td><td>Sum-product</td><td>0.085815</td><td>0.036418</td><td>19 / 512</td><td>0.962891</td><td>0.01392</td><td>1.000</td></tr>
+<tr><td>BPSK 1/2 · AWGN</td><td>20</td><td>Sum-product</td><td>0.085815</td><td>0.002035</td><td>488 / 512</td><td>0.046875</td><td>0.35742</td><td>4.654</td></tr>
+<tr><td>BPSK 1/2 · AWGN</td><td>1</td><td>Norm. min-sum</td><td>0.085815</td><td>0.037313</td><td>18 / 512</td><td>0.964844</td><td>0.01318</td><td>1.000</td></tr>
+<tr><td>BPSK 1/2 · AWGN</td><td>20</td><td>Norm. min-sum</td><td>0.085815</td><td>0.002645</td><td>484 / 512</td><td>0.054688</td><td>0.35449</td><td>4.805</td></tr>
+<tr><td>BPSK 1/2 · burst</td><td>1</td><td>Sum-product</td><td>0.044571</td><td>0.006348</td><td>240 / 512</td><td>0.531250</td><td>0.17578</td><td>0.895</td></tr>
+<tr><td>BPSK 1/2 · burst</td><td>20</td><td>Sum-product</td><td>0.044571</td><td>0.000610</td><td>504 / 512</td><td>0.015625</td><td>0.36914</td><td>2.453</td></tr>
+<tr><td>BPSK 1/2 · burst</td><td>1</td><td>Norm. min-sum</td><td>0.044571</td><td>0.006307</td><td>244 / 512</td><td>0.523438</td><td>0.17871</td><td>0.895</td></tr>
+<tr><td>BPSK 1/2 · burst</td><td>20</td><td>Norm. min-sum</td><td>0.044571</td><td>0.000814</td><td>500 / 512</td><td>0.023438</td><td>0.36621</td><td>2.520</td></tr>
+<tr><td>QPSK 2/3 · AWGN</td><td>1</td><td>Sum-product</td><td>0.056173</td><td>0.025757</td><td>107 / 512</td><td>0.791016</td><td>0.20898</td><td>0.992</td></tr>
+<tr><td>QPSK 2/3 · AWGN</td><td>20</td><td>Sum-product</td><td>0.056173</td><td>0.008382</td><td>445 / 512</td><td>0.130859</td><td>0.86914</td><td>5.086</td></tr>
+<tr><td>QPSK 2/3 · AWGN</td><td>1</td><td>Norm. min-sum</td><td>0.056173</td><td>0.027954</td><td>101 / 512</td><td>0.802734</td><td>0.19727</td><td>0.992</td></tr>
+<tr><td>QPSK 2/3 · AWGN</td><td>20</td><td>Norm. min-sum</td><td>0.056173</td><td>0.009359</td><td>443 / 512</td><td>0.134766</td><td>0.86523</td><td>5.182</td></tr>
+<tr><td>QPSK 2/3 · burst</td><td>1</td><td>Sum-product</td><td>0.039917</td><td>0.019287</td><td>297 / 512</td><td>0.419922</td><td>0.58008</td><td>0.658</td></tr>
+<tr><td>QPSK 2/3 · burst</td><td>20</td><td>Sum-product</td><td>0.039917</td><td>0.012451</td><td>454 / 512</td><td>0.113281</td><td>0.88672</td><td>3.467</td></tr>
+<tr><td>QPSK 2/3 · burst</td><td>1</td><td>Norm. min-sum</td><td>0.039917</td><td>0.018921</td><td>293 / 512</td><td>0.427734</td><td>0.57227</td><td>0.658</td></tr>
+<tr><td>QPSK 2/3 · burst</td><td>20</td><td>Norm. min-sum</td><td>0.039917</td><td>0.013428</td><td>455 / 512</td><td>0.111328</td><td>0.88867</td><td>3.523</td></tr>
+</tbody></table>
+<p>At BPSK rate 1/2 AWGN, 4 dB, raw coded hard BER is 0.085815 for both decoders. SPA at cap 1/20 delivers 19/488 of 512 frames; normalized min-sum at those caps delivers 18/484. At cap 20 on the burst condition, SPA and normalized min-sum deliver 504 and 500 of 512, respectively. These finite observations illustrate message passing on paired evidence and early stopping; larger caps or either algorithm are not guaranteed to win on every frame. A zero observed failure is not proof of zero population failure.</p>
+<!-- BENCHMARK_END -->
+<h2>7. Explore the actual chain</h2>
+<ol><li>Start BPSK rate 1/2, AWGN. Inspect actual H, G, edge neighbors and encoded zero syndrome.</li><li>Compare iteration 0 with caps 1, 5, 10 and 20. Follow one variable/check edge, belief and check satisfaction. If the frame stops early, choose weaker energy or burst noise.</li><li>Switch SPA/NMS at unchanged received observations. Compare candidate bits, stopping and truth delivery.</li><li>Try QPSK rate 2/3 burst mode. Verify two component bits per symbol, common state and calibrated LLR.</li><li>Read measured energy sweeps of BER, PER, useful goodput and work. A single frame explains; cohorts quantify.</li></ol>
+<h2>Interview practice</h2>
+<details><summary>Why a sparse parity-check matrix?</summary><p>Overlapping constraints with relatively few edges allow local evidence exchange rather than exhaustive enumeration of codewords.</p></details>
+<details><summary>How is systematic encoding done?</summary><p>Solve Bp=Au over GF(2); invertible triangular B gives XOR recursion. Information bits remain unchanged. Verify Hc=0.</p></details>
+<details><summary>SPA vs normalized min-sum?</summary><p>SPA combines parity probabilities via nonlinear tanh/atanh or equivalent stable arithmetic; NMS approximates magnitude by a scaled minimum and keeps the sign product.</p></details>
+<details><summary>Why exclude the target edge?</summary><p>Extrinsic evidence uses other neighbors to avoid immediate double-counting. Cycles can still induce correlation across iterations.</p></details>
+<details><summary>Can zero syndrome be wrong?</summary><p>Yes; any legal codeword has zero syndrome. CRC is an additional check; only evaluator-known payload truth identifies correct delivery.</p></details>
+<details><summary>How choose iteration count?</summary><p>Compare paired reliability, goodput and actual iteration distribution at operating energy. More iterations can increase worst-case work, not ensure correctness. Measure actual latency and energy separately.</p></details>
+<p>Finite measured replay, not a standard code or hardware experiment. Polar coding and integrated coded OFDM/MCS remain later roadmap steps.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 6.5 · LDPC coding and iterative decoding</footer></body></html>

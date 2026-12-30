@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 5.4 · Combined OFDM acquisition and pilot-aided tracking</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 5.4 · Combined OFDM acquisition and pilot-aided tracking</h1>
+<p>When packet arrival, carrier frequency, fractional timing and sampling clock are uncertain, first find training, estimate corrections, acquire a channel reference, then use payload pilots to track residual errors. Follow actual captured samples and decoded bits, not merely a theoretical error curve.</p>
+<div class="actions"><a class="button" href="../../index.html#ofdmacquisition">Open combined acquisition workspace</a><a class="button secondary" href="step-5-3.html">Review sampling clock</a></div>
+<p>All four receiver branches share the same noisy capture. Only the known affine/CFO diagnostic has synchronization truth; none has ideal CSI. Unlike Step 5.3, no trailing anchor is available. Feedback uses current and earlier payload symbols for the next window. This is a controlled numerical PHY, not a hardware timing loop or Wi-Fi-standard qualification.</p>
+<h2>1. Incoming waveform and physical timing/CFO</h2>
+<p>N=64, CP=16, nominal Fs=1 MHz, spacing 15,625 Hz. Four payload symbols carry 17 known BPSK pilots and 15 QPSK or Gray 16-QAM data tones each, i.e. 120 or 240 mapped data bits per packet.</p>
+<p>The unknown integer TX start A is followed by CP training on signed even tones, giving repeated 32-sample useful halves. Its CP block lasts 80 samples; after 16 zero guard samples the full known CP-training block begins at A+96 (useful A+112). Payload CP begins at A+176; its useful starts are A+192+80s, s=0,…,3. TX and RX buffers have 576 and 640 nominal samples; no trailing anchor.</p>
+<div class="formula">x(u) = (1/√N) Σ<sub>k</sub> X[k] exp(j2πku/N)</div>
+<p>Generate actual CP-OFDM on an 8× signed-bin IFFT grid, serialize the blocks, apply normalized causal identity or long FIR (delays up to 12 nominal samples), then linearly interpolate at the receiver's physical sample positions.</p>
+<div class="formula">t(m) = τ+(1+ρ)m, &nbsp; ρ = p×10<sup>−6</sup>, &nbsp; F<sub>RX</sub> = F<sub>s</sub>/(1+ρ)</div>
+<div class="formula">r[m] = v(t(m)) exp(j2πεt(m)/N)+w[m]</div>
+<p>Here τ is fractional timing in nominal samples; p is <strong>period</strong> error in ppm (positive means slower clock); ε is the physical subcarrier-normalized CFO. The CFO apparent per receiver index is ε<sub>RX</sub>=ε(1+ρ). Derotate in receiver coordinates; the constant offset phase enters training CSI. Sampling-rate error changes sample positions, not simply phase. Noise variance is 10<sup>−Es/N0(dB)/10</sup> relative to nominal active-grid Es=1; one actual capture is shared. The ±3000 ppm stress cases magnify drift over a short burst, not typical oscillator specifications: 3000 ppm over 400 nominal samples gives 1.2 samples drift versus 0.008 sample at 20 ppm.</p>
+<h2>2. Detect using a joint timing/frequency bank</h2>
+<p>Compare the full known second-training interior u[j], j=8,…,55, against candidates q=0,…,63 and normalized CFO hypotheses e=−.75,−.5,−.25,0,+.25,+.5,+.75. Use m=q+112+j. The normalized squared correlation is</p>
+<div class="formula">C(q,e) = |Σ u[j]* r[m] exp(−j2πem/N)|² / (Σ|u[j]|² Σ|r[m]|²)</div>
+<p>Scores are dimensionless in [0,1], zero for zero-energy observations. The bank maximum gives coarse q and e with deterministic tie-breaking. q is a receiver-coordinate packet-start hypothesis, not separate estimates of A and τ. The detector knows the waveform template, candidate ranges and threshold—not the true arrival, CFO or channel. Multipath and sample-clock mismatch can bias its peak.</p>
+<p>Detection requires a positive bank peak at least the fixed default threshold γ=.25. A declared candidate must also yield nondegenerate repeated-training CFO refinement; the local timing maximum is selected, with a grid-edge flag but no extra score gate. Lowering it admits more peaks; raising it may miss packets. For a fixed deterministic template of length J in isotropic i.i.d. proper complex Gaussian noise, a single normalized squared match has Beta(1,J−1) distribution. A union bound for M bank hypotheses is</p>
+<div class="formula">P<sub>FA</sub> ≤ min(1, M(1−γ)<sup>J−1</sup>), &nbsp; J=48, M=448.</div>
+<p>The hypotheses share samples and are correlated; the bound is not an equality or an observed false-alarm rate. The independent held-out noise-only bank uses the actual same receiver detector. A declared detection with no packet is a false alarm, with no BER/EVM.</p>
+<h2>3. Refine CFO and fractional timing</h2>
+<p>Use the first training's repeated useful halves, lag D=32. The safe interior j=4,…,23 begins at coarse useful start q+16. Sum actual complex conjugate products:</p>
+<div class="formula">R = Σ r[m]*r[m+D], &nbsp; ε̂<sub>RX</sub> = N arg(R)/(2πD)</div>
+<p>Principal normalized-CFO range [−1,+1); aliasing outside the range is possible. Sample clock mismatch, noise and multipath perturb the estimate. Derotate the actual captured samples by exp(−j2πε̂<sub>RX</sub>m/N), using absolute index m. Search a local fractional grid ±2 samples around the coarse q, step 1/8, using the full known template and finite normalized Lanczos interpolation on the derotated capture. The peak refines the packet timing. Physical start truth is (A−τ)/(1+ρ). Since the template anchors the full training, the equivalent true q is (A+112−τ)/(1+ρ)−112, which differs when clock rate mismatches. Both are diagnostics only; neither chooses practical windows.</p>
+<h2>4. Training CSI and causal pilot feedback</h2>
+<p>FFT at refined q̂+112 and divide by known full-training tones to get practical LS CSI. Freeze that reference for the payload comparison: unconstrained per-symbol CSI could absorb the residual pilot phase.</p>
+<p>For symbol s, use actual samples at q̂+192+80s+a<sub>s</sub>+ℓ, ℓ=0,…,63, where a<sub>s</sub> is running receiver-window offset. For known pilot P<sub>k</sub>, form the residual phase observation</p>
+<div class="formula">z<sub>k</sub> = Y<sub>k</sub>/(P<sub>k</sub>Ĥ<sub>k</sub>)</div>
+<p>Common phase (CPE) uses a weighted unit-phasor sum. Pilot weights are |Ĥ|² for reliable references |Ĥ|≥0.1 and nonzero observations. Joint phase/slope tracking needs at least three reliable pilots, sorts signed pilot frequencies, unwraps phase and fits a weighted line. An invalid slope falls back to valid CPE alone, with no timing update; an invalid CPE gives no phase correction.</p>
+<div class="formula">arg z<sub>k</sub> ≃ φ<sub>s</sub>+b<sub>s</sub>k, &nbsp; d̂<sub>s</sub> = Nb<sub>s</sub>/(2π)</div>
+<p>Positive slope corresponds to a later window in the small static cyclic-displacement approximation. Correct current actual symbols by exp(−j(φ<sub>s</sub>+b<sub>s</sub>k)); update the next window with bounded feedback from the current fit, not future pilots:</p>
+<div class="formula">a<sub>s+1</sub> = a<sub>s</sub>−clip(0.75 d̂<sub>s</sub>,−1,+1)</div>
+<p>A positive displacement makes the next receiver-index window earlier. An invalid fit has fail-safe behavior. This is timing-offset feedback, not exact affine clock compensation or a ppm estimate. Within-symbol rate mismatch and ICI may persist. Pilot noise, phase wraps, channel notches and timing/template bias can make tracking worse for some packets.</p>
+<p>Each branch uses practical frozen training CSI, scalar MMSE weights and actual Gray decisions. The receiver retains the nominal regularization noise model although interpolation can color noise.</p>
+<div class="formula">G[k] = Ĥ[k]* / (|Ĥ[k]|²+σ<sub>w</sub>²), &nbsp; Z[k] = G[k]Y[k]</div>
+<table><thead><tr><th>Receiver</th><th>Synchronization intervention</th></tr></thead><tbody>
+<tr><td>Known affine/CFO</td><td>True inverse timing and CFO; practical training CSI, not ideal channel CSI.</td></tr>
+<tr><td>Acquired frozen</td><td>Practical acquisition and fractional refinement only, frozen CSI.</td></tr>
+<tr><td>Acquired CPE-only</td><td>Same acquisition/CSI, current-symbol common phase only.</td></tr>
+<tr><td>Acquired CPE + slope + feedback</td><td>Same acquisition/CSI; current phase and slope plus bounded next-window update.</td></tr>
+</tbody></table>
+<h2>5. Count errors and misses with the right denominator</h2>
+<p>On a packet-present capture, acquisition misses have no practical decoded bits or EVM. Incorrect declared lock still attempts decode and actual bit errors count. For receiver b let B be mapped payload bits per packet and J<sub>b</sub> its actual decoded packet count.</p>
+<div class="formula">BER<sub>b</sub> = Σ errors/(B J<sub>b</sub>), &nbsp; EVM (%) = 100√(Σ|Z−X|² / Σ|X|²)</div>
+<p>Sum only over decoded packets; if J<sub>b</sub>=0, BER/EVM are undefined. End-to-end failure counts a miss or a decoded packet with any actual bit error. Alignment diagnostics do not replace this payload test. Known synchronization diagnosis is not gated by practical acquisition. Conditional BER alone may hide missed packets: look at both rates and denominators. Pointwise 95% Hoeffding half-width for independent-burst bounded means is √(ln(40)/(2J)), clipped to [0,1]. For conditional BER, J is decoded bursts, not individual bits. With no observed failures in J independent bursts, the one-sided 95% upper failure probability is 1−0.05<sup>1/J</sup>. It is not proof of true zero failures.</p>
+<p>The catalogue has 72 points (two modulations, two channels, three physical CFOs ±.65/0, three grouped timing/clock profiles, 10/30 dB), each with 128 paired independent bursts. Its 1024 held-out noise-only captures are independent. The profiles group early-fast (A=8, τ=−.5, p=−3000), nominal (24,0,0) and late-slow (40,+.5,+3000); they are not isolated one-factor sensitivity tests. Equal active-grid Es/N0 is not equal Eb/N0 across QAM orders.</p>
+<!-- BENCHMARK_START -->
+<p>Measured default: QPSK, long causal FIR, true A=40, τ=+0.5 samples, +3000 period ppm, normalized physical CFO +0.65, nominal Es/N0=30 dB; 128 independent paired bursts. Conditional BER uses only decoded bursts; the known diagnostic bypasses the practical lock gate.</p>
+<table><thead><tr><th>Receiver</th><th>Decoded / 128</th><th>Bit errors / eligible bits</th><th>Conditional BER</th><th>Pooled EVM</th><th>Packet failures / 128</th></tr></thead><tbody>
+<tr><td>Known affine + CFO</td><td>128 / 128</td><td>0 / 15,360</td><td>0.000%</td><td>8.07%</td><td>0 / 128</td></tr>
+<tr><td>Acquired frozen</td><td>128 / 128</td><td>1,441 / 15,360</td><td>9.382%</td><td>56.51%</td><td>128 / 128</td></tr>
+<tr><td>Acquired CPE-only</td><td>128 / 128</td><td>1,394 / 15,360</td><td>9.076%</td><td>55.92%</td><td>128 / 128</td></tr>
+<tr><td>Acquired phase/slope + feedback</td><td>128 / 128</td><td>0 / 15,360</td><td>0.000%</td><td>11.93%</td><td>0 / 128</td></tr>
+</tbody></table>
+<p>Actual trial 0: maximum normalized bank score 0.71486 at q=39, e=+0.500. Detected=True, acquired=True. Refined q=+38.8750 and estimated apparent CFO +0.654722; true template-equivalent q=+39.0469, true apparent CFO +0.651950. Actual tracked FFT window offsets (RX samples): +0.00000, -0.19049, -0.41604, -0.65423. Current-symbol pilot displacement estimates (nominal samples): +0.25398, +0.30073, +0.31759, +0.34261. Each update only changes the subsequent symbol.</p>
+<p>Negative CFO/early-fast QPSK at 30 dB: frozen and tracked receiver decoded 128/128 out of 128, BER 9.499%/0.000%, EVM 57.46%/11.74%, and end-to-end packet failures 128/0. Zero CFO/nominal-clock QPSK at 30 dB: frozen and tracked receiver decoded 128/128 out of 128, BER 0.000%/0.000%, EVM 11.24%/8.05%, and end-to-end packet failures 0/0. 16-QAM, late-slow/+0.65 CFO at 10 dB: frozen and tracked receiver decoded 128/128 out of 128, BER 30.378%/19.144%, EVM 90.80%/60.05%, and end-to-end packet failures 128/128. In the default tracked receiver, the pointwise one-sided 95% upper bound on packet-failure probability given zero observed failed packets is 2.313%; perfect population reliability is not established.</p>
+<p>Independent held-out noise-only results: threshold .25 declared 1/1,024 captures (0.0977%), whereas threshold .15 declared 118/1,024 (11.5234%). No payload bits exist on either noise-only trial. The pointwise 95% Hoeffding interval at .25 is [0.0000%, 4.3417%]; the analytical union bound on the bank is 0.0601%, a population bound, not a cap on finite empirical frequency.</p>
+<!-- BENCHMARK_END -->
+<h2>6. Explore</h2>
+<ol>
+<li>Compare the actual acquisition map at zero and finite carrier offset; distinguish coarse winner, refined estimate and physical truth.</li>
+<li>Compare packet-present and noise-only scores. Move the threshold to inspect the detection/false-alarm trade-off; a large peak is not a decoded packet.</li>
+<li>Compare frozen and CPE-only receivers, then inspect the actual phase slope, displacement estimate and next-window movement. Does tracking improve every realization?</li>
+<li>Choose negative CFO and early-fast clock/timing; inspect sign changes, compare identity and long multipath.</li>
+<li>At low Es/N0 for 16-QAM, inspect eligible bits, misses, conditional BER, end-to-end failures and pooled EVM together.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>What distinguishes acquisition from tracking?</summary><p>Acquisition searches uncertain timing/frequency from training and declares detection above a threshold. Tracking updates residual error during payload using pilots. False alarms, misses, drift, and estimator noise matter.</p></details>
+<details><summary>Why derotate in receiver coordinates when clocks differ?</summary><p>Physical sample m occurs at τ+(1+ρ)m, so CFO phase advance per RX index is multiplied by 1+ρ. Constant offset phase joins training CSI.</p></details>
+<details><summary>Why can pilot phase slope reveal timing error?</summary><p>A small static cyclic displacement creates subcarrier-dependent phase 2πkd/N. Its signed-frequency slope estimates d; common phase alone misses timing. Noise, multipath, rate mismatch and phase unwrap make this approximate.</p></details>
+<details><summary>Why freeze training CSI?</summary><p>Per-symbol channel estimation could absorb the very pilot phase slope and CPE being compared. A frozen practical reference makes explicit feedback measurable.</p></details>
+<details><summary>Why report both missed detections and conditional BER?</summary><p>Misses have no decoded bits. BER on decoded packets can hide acquisition failures; end-to-end missed-or-errored packets reveal total failure probability.</p></details>
+<details><summary>What would a production tracking loop require?</summary><p>Robust detection/interference models, longer realistic clock observations, phase ambiguity handling, CP-safe policy, loop stability analysis, noise-aware interpolation and hardware measurements.</p></details>
+<p>No product, hardware, standards-specific throughput or live publication qualification is claimed.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 5.4 · Combined acquisition and tracking</footer></body></html>

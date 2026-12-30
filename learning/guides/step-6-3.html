@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 6.3 · Soft-decision Viterbi decoding and LLRs</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header><main><article>
+<h1>Step 6.3 · Soft-decision Viterbi decoding and LLRs</h1>
+<p>Viterbi searches for a plausible sequence. Step 6.2 counted hard-decision disagreements; a soft receiver also knows how convincing each noisy observation is. A doubtful hard decision can receive less weight than a strong one.</p>
+<p>Prerequisites: <a href="step-1-2.html">modulation</a>, <a href="step-1-4.html">complex AWGN</a>, <a href="step-6-1.html">CRC and block coding</a>, <a href="step-6-2.html">convolutional encoder and hard Viterbi</a>. This synchronized unit-gain symbol-domain link assumes known noise variance and equal bit priors. It is not RF hardware, a coded OFDM standard or a retransmission protocol.</p>
+<div class="actions"><a class="button" href="../../index.html#softviterbi">Open integrated soft-decision workspace</a><a class="button secondary" href="../index.html">Learning guides</a></div>
+<h2>1. One frame, three receivers</h2>
+<p>48 source bits → CRC-16/CCITT-FALSE → optional zero-tail → mother convolutional code → optional puncturing → optional QPSK map pad → unit-energy mapper → proper complex AWGN. All three receivers share the <strong>same received samples</strong>, mother code, rate and termination.</p>
+<ul><li>Hard Viterbi: slice bits, remove pad, restore erased positions, count hard Hamming disagreements where observed.</li><li>Full-precision soft Viterbi: calculate exact LLRs, remove pad, insert zero LLR at punctures, use likelihood-weighted costs.</li><li>Quantized soft Viterbi: reconstruct seven symmetric three-bit reliability levels, then decode using the identical soft recurrence.</li></ul>
+<p>Each selects its own candidate, strips the encoder tail and checks CRC. Only the evaluator knows source truth. No CRC-aided search over multiple paths or retransmission.</p>
+<h2>2. Observation to evidence</h2>
+<p>Here L is the natural logarithm of likelihood for bit 1 divided by likelihood for bit 0. With equal priors it is posterior log odds. Positive favors bit 1; negative favors bit 0; zero gives no preference. Other implementations may reverse the sign convention.</p>
+<div class="formula">L(y)=log[p(y|b=1)/p(y|b=0)]</div>
+<p>For coherent BPSK x=(2b−1)A, A=1, real observation y=Re(r), variance in the real dimension is N<sub>0</sub>/2. The density is proportional to exp(−(y−(2b−1)A)²/N<sub>0</sub>). Subtract log densities:</p>
+<div class="formula">L(y)=[(y+A)²−(y−A)²]/N<sub>0</sub>=4Ay/N<sub>0</sub></div>
+<p>The BPSK imaginary sample carries no bit information. Gray QPSK uses x=[(2b<sub>I</sub>−1)+j(2b<sub>Q</sub>−1)]/√2; apply A=1/√2 to I and Q respectively, serialize I bit then Q bit. Both dimensions have variance N<sub>0</sub>/2. This is exact for separable coherent AWGN, not general QAM max-log.</p>
+<div class="formula">p(b=1|y)=1/(1+exp(−L))</div>
+<p>Illustrative calculation, not replay: L=+0.4 and +4 both hard-slice to 1 but imply equal-prior posterior probabilities about 0.599 and 0.982. L=−4 is strong evidence for zero instead. Evidence is not certainty. Inspect actual same-frame signed LLRs in the workspace.</p>
+<h2>3. Which positions have evidence?</h2>
+<p>K3 octal (7,5) and K7 octal (133,171) have four and 64 states. Rate 1/2 sends both mother bits at each step; rate 2/3 alternates keep masks [1,1] and [1,0]. Zero-tail sends K−1 zero inputs and fixes final state zero; free-end decoding starts at known zero but permits any final state. This is not tail-biting.</p>
+<p>Odd punctured QPSK lengths require a known zero map pad, charged transmitted energy and time then removed before decoding. A punctured position has no observation. Hard erasure markers are −1; a soft puncture gets L=0 and contributes no relative cost to either candidate bit. Use the separate mask to distinguish naturally weak or quantized-zero observations from punctures.</p>
+<h2>4. Reliability quantization</h2>
+<p>The seven-level symmetric three-bit policy uses step Δ=8/3 and endpoint magnitude eight; one of the eight possible codes unused.</p>
+<div class="formula">Q(L)=Δ sign(L) min(3, floor(|L|/Δ+1/2)), &nbsp; Δ=8/3</div>
+<p>Nearest-level ties round away from zero. Levels: −8, −16/3, −8/3, 0, +8/3, +16/3, +8. Magnitudes beyond eight clip, but a value inside the range may also round to an endpoint. Magnitudes below Δ/2 round to zero, losing weak evidence. A quantized zero does not necessarily mean puncture. This is a teaching policy for receiver reliability quantization, not an optimal hardware policy or RF ADC model.</p>
+<h2>5. Weighted Viterbi</h2>
+<p>For candidate bit c and L, compute a cost relative to the locally most likely bit:</p>
+<div class="formula">ℓ(0,L)=max(0,L), &nbsp; ℓ(1,L)=max(0,−L)</div>
+<p>Agreement costs zero, disagreement costs |L|, zero L costs zero either way. This differs from additive negative log likelihood by a common term independent of the candidate. Illustrative pair L=[+0.3,+4], candidates [0,1] and [1,0]: hard costs both 1, soft costs 0.3 and 4. Strong observations have more influence. For actual sequences the trellis uses cumulative costs:</p>
+<div class="formula">b<sub>t</sub>(s,u)=∑<sub>j=0,1</sub>ℓ(c<sub>j</sub>(s,u),L<sub>t,j</sub>)</div>
+<div class="formula">D<sub>t+1</sub>(s′)=min<sub>(s,u):f(s,u)=s′</sub>[D<sub>t</sub>(s)+b<sub>t</sub>(s,u)]</div>
+<p>Start at state zero with cost 0, other states unreachable. Compare incoming paths at each state, store the winning predecessor and input, choosing smaller predecessor on exact ties. Trace back from final zero for zero-tail, or smallest minimum-cost terminal state for free end. Quantized costs use Q(L) in the same recurrence. Exact unquantized costs maximize channel likelihood under independent observations, known boundaries and equal prior; quantization approximates the evidence. Compare competing paths inside one metric, not absolute hard/soft metric values. Inspect actual candidate bits and CRC outcomes across branches.</p>
+<p>Work scales with T×2<sup>K−1</sup>; K7 uses 16 times as many states as K3. T+1 states in traceback for T inputs. Neither minimum metric nor CRC guarantees source truth.</p>
+<h2>6. Matched energy, packet outcomes and goodput</h2>
+<p>All three paths share the same transmitted symbols and received samples for a given condition. Across configurations, n actual mapped bits include pad; m=1 for BPSK or 2 for QPSK, N<sub>s</sub>=n/m, E<sub>s</sub>=1:</p>
+<div class="formula">E<sub>b,payload</sub>=N<sub>s</sub>E<sub>s</sub>/48, &nbsp; γ<sub>s</sub>=(48/N<sub>s</sub>)γ<sub>b,payload</sub>, &nbsp; N<sub>0</sub>=1/γ<sub>s</sub></div>
+<p>Proper complex noise variance N<sub>0</sub>, split N<sub>0</sub>/2 per real dimension. Equal payload energy includes overhead; it does not mean equal symbol SNR or airtime for different rates/modulations. Raw hard-demapper BER is shared by all three receivers. Count candidate errors over J×48 bits including rejected candidates. CRC gates acceptance; evaluator truth distinguishes correct/incorrect candidates.</p>
+<div class="formula">P<sub>fail</sub>=1−C/J, &nbsp; η=48C/(J N<sub>s</sub>) correct bits per transmitted symbol</div>
+<p>C counts exact accepted payloads. Distinguish candidate BER, real CRC rejection, accepted wrong and truth-delivery PER. Goodput includes every attempt and all transmitted symbols. Use frame-aware BER uncertainty (decoded bit errors cluster), binomial frame-failure intervals; zero observed failures in J independent frames gives exact one-sided 95% upper probability 1−0.05<sup>1/J</sup>. Finite zeros do not establish perfect reliability. A coding gain is a horizontal shift at a common attainable error target, not any vertical difference.</p>
+<!-- BENCHMARK_START -->
+<p>Actual catalogue: 112 modulation/profile/rate/boundary/SNR conditions, 1,024 paired frames per point on seven source-payload Eb/N0 values −2, 0, 2, 4, 6, 8 and 10 dB. That is 114,688 condition-frame observations and 344,064 decoder-frame attempts—not that many independent sources or noise draws. These rows are selected from the measured canonical replay.</p>
+<table><thead><tr><th>Configuration</th><th>Payload Eb/N0 (dB)</th><th>Receiver</th><th>Candidate BER</th><th>Correct / 1024</th><th>PER</th><th>Correct bits/sym</th></tr></thead>
+<tbody>
+<tr><td>BPSK · K3 · 1/2 · tail</td><td>4</td><td>Hard</td><td>0.040466</td><td>440 / 1024</td><td>0.570312</td><td>0.15625</td></tr>
+<tr><td>BPSK · K3 · 1/2 · tail</td><td>4</td><td>Exact LLR</td><td>0.005636</td><td>882 / 1024</td><td>0.138672</td><td>0.31321</td></tr>
+<tr><td>BPSK · K3 · 1/2 · tail</td><td>4</td><td>3-bit LLR</td><td>0.009094</td><td>819 / 1024</td><td>0.200195</td><td>0.29084</td></tr>
+<tr><td>BPSK · K7 · 1/2 · free end</td><td>4</td><td>Hard</td><td>0.037903</td><td>559 / 1024</td><td>0.454102</td><td>0.20471</td></tr>
+<tr><td>BPSK · K7 · 1/2 · free end</td><td>4</td><td>Exact LLR</td><td>0.000997</td><td>921 / 1024</td><td>0.100586</td><td>0.33728</td></tr>
+<tr><td>BPSK · K7 · 1/2 · free end</td><td>4</td><td>3-bit LLR</td><td>0.003153</td><td>863 / 1024</td><td>0.157227</td><td>0.31604</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>4</td><td>Hard</td><td>0.092346</td><td>597 / 1024</td><td>0.416992</td><td>0.52801</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>4</td><td>Exact LLR</td><td>0.006836</td><td>981 / 1024</td><td>0.041992</td><td>0.86763</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>4</td><td>3-bit LLR</td><td>0.014140</td><td>944 / 1024</td><td>0.078125</td><td>0.83491</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>8</td><td>Hard</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.90566</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>8</td><td>Exact LLR</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.90566</td></tr>
+<tr><td>QPSK · K7 · 2/3 · tail</td><td>8</td><td>3-bit LLR</td><td>0.000000</td><td>1024 / 1024</td><td>0.000000</td><td>0.90566</td></tr>
+</tbody></table>
+<p>At default BPSK K3 rate 1/2 zero-tail, 4 dB source energy, all three branches see raw hard BER 0.086773. Hard/exact soft/three-bit soft candidate BER is 0.040466/0.005636/0.009094, exact accepted delivery counts 440/882/819 of 1,024; useful goodput 0.15625/0.31321/0.29084 bits/symbol. Among transmitted coded LLRs, 5.53% exceed the clip range, 13.52% reconstruct at an endpoint and 16.30% quantize to zero. These are paired measurements, not guarantees for every SNR. A finite zero does not establish zero population error.</p>
+<!-- BENCHMARK_END -->
+<h2>7. Explore the actual chain</h2>
+<ol><li>Keep default BPSK K3 rate 1/2 zero-tail at 4 dB source energy. Find weak and strong observations; explain their different LLR magnitudes and branch costs.</li><li>Switch to QPSK K7 rate 2/3 zero-tail. Inspect I/Q ordering, pad removal, zero LLR at punctures, fixed terminal state. Identify punctures by the mask.</li><li>Inspect the same time/state for all three paths. Compare separate survivor histories, payload and CRC. Why might clipping or rounding alter a path? Why do their metric scales differ?</li><li>Sweep the actual seven-point energy grid. Compare candidate BER, CRC drops, truth delivery and useful goodput on paired samples. Do not assume exact soft must beat hard for every finite point and metric.</li></ol>
+<h2>Interview practice</h2>
+<details><summary>What is an LLR?</summary><p>Log bit likelihood ratio; here log P(1)/P(0), positive favors one, magnitude measures evidence. Under equal priors it gives posterior log odds. Some conventions reverse sign.</p></details>
+<details><summary>Why can soft Viterbi outperform hard Viterbi?</summary><p>Soft cost penalizes contradictions to strong observations more heavily, while hard slicing discards confidence. Both search legal trellis sequences.</p></details>
+<details><summary>How do punctures affect a soft metric?</summary><p>Give the known omitted position zero LLR, equal cost for either candidate bit. This is no information, not bit zero.</p></details>
+<details><summary>Why quantize?</summary><p>Fewer stored reliability bits and simpler arithmetic can save cost. Coarse rounding and clipping lose evidence. Measure trade-offs on matched observations.</p></details>
+<details><summary>What if noise variance is misestimated?</summary><p>A common positive scaling of all exact LLRs preserves ideal path ranking in one AWGN frame except floating-point ties. Confidence calibration and fixed clipping/quantization change. Per-observation model errors can change paths.</p></details>
+<details><summary>Does lowest path metric prove delivery?</summary><p>No. It ranks a hypothesis under one metric. CRC tests consistency, evaluator checks source truth. Compare candidate BER, PER and goodput together.</p></details>
+<p>Actual finite catalogue replay, not a hardware or coded OFDM claim. Interleaving and additional channel codes are later work.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 6.3 · Soft-decision Viterbi decoding and LLRs</footer></body></html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 5.3 · OFDM fractional timing and sampling clock offset</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 5.3 · OFDM fractional timing and sampling clock offset</h1>
+<p>Follow a real simulated OFDM burst through an incorrect sampling clock, measure two training anchors, correct the received waveform, and inspect FFT, pilot CSI, constellation and bit errors.</p>
+<div class="actions"><a class="button" href="../../index.html#ofdmclock">Open sampling clock workspace</a><a class="button secondary" href="step-5-2.html">Review CFO</a></div>
+<h2>1. Fractional time versus sample-period error</h2>
+<p>Let m be the receiver sample index, and measure physical time in nominal transmitter samples (1 µs/sample here). A fixed fractional timing error and a sample-period mismatch have different effects:</p>
+<div class="formula">t(m) = (1+ρ)m+τ, &nbsp; ρ = ppm × 10<sup>−6</sup>, &nbsp; displacement = τ+ρm</div>
+<p>Positive τ samples later. Positive ρ means a slower receiver sampling clock, F<sub>RX</sub> = F<sub>s</sub>/(1+ρ); it is not positive relative sample-rate error. In the default +0.5 sample, +3000 ppm case, displacement is +0.5 sample at index 0 and +1.7 at index 400. A +20 ppm period error produces only 0.008 sample drift across 400 samples. Large ±3000 ppm are deliberately diagnostic stress settings, not hardware specifications.</p>
+<p>Integer timing schedule is known and CFO is zero in this controlled study. CFO rotates samples; sampling-period error changes sample positions.</p>
+<h2>2. Build the real high-rate waveform and capture it</h2>
+<p>Four payload symbols, 64-point FFT, 16-sample CP, 17 known pilots and 15 data tones per symbol. QPSK or Gray 16-QAM gives 120 or 240 bits per burst. At 1 MHz the subcarrier spacing is 15,625 Hz.</p>
+<div class="formula">x(u) = (1/√N) Σ<sub>k</sub> X[k] exp(j2πku/N)</div>
+<p>The signed active bins are mapped to a 512-point IFFT with scale 512/√64; every eighth sample matches the nominal IFFT. Add the high-rate CP to each symbol and serialize the actual frame, with training and guards. The two identical CP-OFDM training symbols have known active-bin values P[i] = exp(−jπ·5i²/32), i=0,...,31. Their nominal useful starts are 40 and 472; payload useful starts are 136, 216, 296, 376. The zero-prefixed TX buffer has 576 nominal samples, RX capture 600.</p>
+<div class="formula">v[q] = Σ<sub>ℓ</sub> h[ℓ]u<sub>8</sub>[q−8ℓ], &nbsp; q = floor(8t(m)), &nbsp; α = 8t(m)−q</div>
+<div class="formula">r[m] = (1−α)v[q]+αv[q+1]+w[m]</div>
+<p>The normalized identity or long causal FIR (delays 0, 3, 12) is applied on the 8× waveform before sampling. Linear interpolation evaluates it at actual asynchronous sample positions. Complex AWGN variance is 10<sup>−Es/N0 (dB)/10</sup> relative to nominal active-grid Es=1. Same original noisy capture for all four receivers; paired standardized original-index noise for matched scenarios. Finite oversampling, interpolation, zero extension and integer FIR delays are deliberate modeling assumptions, not analog clock hardware.</p>
+<h2>3. Locate the known training at two receiver coordinates</h2>
+<p>Expected useful starts in transmitter coordinates are a<sub>1</sub>=40 and a<sub>2</sub>=472. Their true receiver positions would be m<sub>i</sub>=(a<sub>i</sub>−τ)/(1+ρ), unknown to the practical estimator. Correlate the known nominal training interior (j=8,...,55) against fractional candidate positions c+j in the actual noisy received buffer. Search ±4 receiver samples in 1/8 increments (65 candidates per anchor), then refine the peak locally from adjacent scores.</p>
+<div class="formula">S(c) = |Σ p[j]* I<sub>r</sub>(c+j)|² / (Σ|p[j]|² Σ|I<sub>r</sub>(c+j)|²)</div>
+<p>I<sub>r</sub> is the finite normalized Lanczos interpolant. The template does not know channel taps or truth and assumes approximately constant shift within each training observation. Noise, multipath, within-training rate mismatch, and finite interpolation can bias the maxima. They are not an earliest-path or lock test.</p>
+<div class="formula">1+ρ̂ = (a<sub>2</sub>−a<sub>1</sub>)/(m̂<sub>2</sub>−m̂<sub>1</sub>), &nbsp; τ̂ = a<sub>1</sub>−(1+ρ̂)m̂<sub>1</sub></div>
+<p>One anchor cannot estimate both intercept and slope. Timing-only assumes zero ρ̂ and τ̂=a<sub>1</sub>−m̂<sub>1</sub>; it can align the beginning and still drift later. The two-anchor estimator uses future observations (block processing), not a causal pre-payload clock loop.</p>
+<h2>4. Resample and perform practical OFDM reception</h2>
+<div class="formula">u(n) = (n−τ̂)/(1+ρ̂), &nbsp; z[n] = I<sub>r</sub>(u(n))</div>
+<p>All receivers use the same 16-neighbor normalized Lanczos kernel (weights sinc(u−i)sinc((u−i)/8), divided by their sum, indices floor(u)−7 to floor(u)+8, zero outside the capture). Uncorrected uses zero intercept and slope; known clock uses true values (not true CSI); timing-only uses one estimated anchor; estimated affine uses both. The resampling acts on the original captured waveform, before CP removal. Compare the residual physical displacement of the interpolation center:</p>
+<div class="formula">e(n) = τ+(1+ρ)(n−τ̂)/(1+ρ̂)−n</div>
+<p>Zero center error does not imply perfect finite interpolation. Each branch FFT feeds pilot LS, fixed 13-tap LMMSE CSI, scalar MMSE weights and actual Gray decisions. The receiver uses the same nominal noise variance model despite possible noise coloring by interpolation.</p>
+<div class="formula">Ĥ<sub>LS</sub>=Y<sub>p</sub>/P, &nbsp; G[k]=Ĥ[k]* / (|Ĥ[k]|²+σ<sub>w</sub>²), &nbsp; Z[k]=G[k]Y[k]</div>
+<h2>5. Distinguish clean error, leakage and BER</h2>
+<p>An ideal static sample displacement inside a channel-safe cyclic FFT window introduces a subcarrier-dependent phase that pilot estimation can often absorb. Boundary crossing can cause ISI. Rate mismatch additionally changes sample spacing within each FFT, so orthogonality can be lost. The ideal isolated-tone leakage depends on tone index k and residual rate δ=(1+ρ)/(1+ρ̂)−1:</p>
+<div class="formula">L<sub>k</sub> = 1−|Σ<sub>n=0</sub><sup>N−1</sup> exp(j2πkδn/N)/N|²</div>
+<p>The mean over 32 active tones is an ideal cyclic reference, not actual leakage. The actual clean FFT Y<sub>clean</sub> after correction is compared against nominal Y<sub>0</sub>=HX:</p>
+<div class="formula">D = ||Y<sub>clean</sub>−Y<sub>0</sub>||² / ||Y<sub>0</sub>||², &nbsp; L<sub>inactive</sub> = Σ<sub>k inactive</sub>|Y<sub>clean</sub>[k]|² / ||Y<sub>0</sub>||²</div>
+<p>Clean distortion includes diagonal phase/gain error, interpolation and possibly ICI or ISI; it is not pure ICI. Inactive-bin leakage includes finite-interpolation and boundary effects and is not total off-diagonal coupling. Truth diagnostics never enter the practical estimator. None is a direct BER formula.</p>
+<h2>6. Read the measured metrics</h2>
+<p>The finite replay contains 72 cases: 2 modulations × 2 channels × 3 fractional offsets (−0.5, 0, +0.5 samples) × 3 sample-period errors (−3000, 0, +3000 ppm) × 2 Es/N0 values (10, 30 dB). Each contains 128 independent bursts (9,216 point-bursts). All mapped bits count, 15,360 QPSK or 30,720 16-QAM per branch.</p>
+<div class="formula">BER = Σ e<sub>i</sub>/(JB), &nbsp; EVM (%) = 100√(Σ|Z−X|²/Σ|X|²)</div>
+<p>Pointwise 95% burst-level Hoeffding BER half-width √(ln(2/.05)/(2J)) is 0.12004 at J=128, clipped to [0,1]. It treats independent bursts as observations, not correlated individual bits. Burst-error fraction is not standardized PER. Zero observed errors does not prove zero true BER; with 128 error-free bursts the one-sided 95% upper bound on any-bit-error burst probability is about 2.31%, not a bit-level bound. EVM uses pooled actual symbol error/reference energy. No simultaneous interval claim.</p>
+<!-- BENCHMARK_START -->
+<p>Measured default: QPSK, long normalized FIR, true τ=+0.5 samples and p=+3000 ppm, 30 dB, 128 independent bursts (15,360 bits/branch). Mean estimates and end-displacement RMSE are aggregate metrics.</p>
+<table><thead><tr><th>Receiver</th><th>Mean τ̂ (samples)</th><th>Mean p̂ (ppm)</th><th>End displacement RMSE (samples)</th><th>Errors / bits</th><th>BER</th><th>Pooled EVM</th></tr></thead><tbody>
+<tr><td>Uncorrected</td><td>+0.00000</td><td>+0.00</td><td>1.81700</td><td>775 / 15,360</td><td>5.046%</td><td>78.39%</td></tr>
+<tr><td>Known clock</td><td>+0.50000</td><td>+3000.00</td><td>0.00000</td><td>0 / 15,360</td><td>0.000%</td><td>7.27%</td></tr>
+<tr><td>Timing-only</td><td>+0.82250</td><td>+0.00</td><td>0.99205</td><td>28 / 15,360</td><td>0.182%</td><td>19.05%</td></tr>
+<tr><td>Estimated affine</td><td>+0.70479</td><td>+3004.45</td><td>0.20683</td><td>0 / 15,360</td><td>0.000%</td><td>7.47%</td></tr>
+</tbody></table>
+<p>Trial 0 has matched receiver anchors 39.174874 and 469.877901 samples; estimated affine τ=+0.707159 sample and p=+3011.292 ppm. At the last useful payload index 439, uncorrected, timing-only and estimated-affine physical residuals are +1.817000, +0.989398, and -0.212093 samples. These are same-trial values, not aggregate statistics.</p>
+<p>Default mean clean FFT distortion ratios (uncorrected / known clock / timing-only / estimated affine): 102.4669%, 0.1173%, 22.2459%, 2.8495%. Mean actual inactive-bin leakage: 3.9577%, 0.0918%, 0.1665%, 0.0863%. Mean ideal isolated-tone leakage: 0.2762%, 0.0000%, 0.2762%, 0.0000%. They are distinct diagnostics; residual static phase can raise total clean distortion even with zero or little theoretical leakage.</p>
+<p>At −3000 ppm and +0.5 sample, actual timing-only versus estimated-affine end-displacement RMSE is 1.23029 vs 0.03380 samples, and EVM 12.60% vs 7.20%. At 0 ppm and +0.5 sample, actual timing-only versus estimated-affine end-displacement RMSE is 0.11919 vs 0.11931 samples, and EVM 7.43% vs 7.43%. At 0 ppm and zero displacement, actual timing-only versus estimated-affine end-displacement RMSE is 0.12014 vs 0.11995 samples, and EVM 6.99% vs 6.98%. The estimated branch may still exhibit jitter, multipath bias and finite interpolation error; known clock is the clock-truth diagnostic, not perfect CSI.</p>
+<!-- BENCHMARK_END -->
+<h2>7. Explore</h2><ol>
+<li>At zero displacement and zero ppm, verify the known-clock branch's identity map. Inspect any practical estimation jitter.</li>
+<li>At ±0.5 samples and zero ppm, look for constant displacement and pilot phase/boundary effects.</li>
+<li>At +0.5 samples, compare negative, zero, and positive ppm. Follow actual time displacement along the whole burst.</li>
+<li>Compare first-anchor timing-only correction with both-anchor affine correction. Inspect true and matched training coordinates, then actual bit errors and EVM.</li>
+<li>Compare identity and long multipath; note channel/template mismatch. Compare QPSK and 16-QAM at equal nominal grid Es/N0, but different bit counts.</li>
+<li>Change manual assumed timing and ppm on the same recorded capture; inspect downstream actual corrected FFT, errors and leakage. Theory leakage is only an analytical reference.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>Why cannot CFO correction remove sample clock error?</summary><p>CFO is a common phasor; sampling-period mismatch is a time-axis stretch. The receiver must resample, not merely derotate, because effective digital frequency error depends on subcarrier index.</p></details>
+<details><summary>What do two training anchors add?</summary><p>Their separation provides the slope of the sample-time map. A single observed timing position cannot separate the intercept from clock drift.</p></details>
+<details><summary>Why might a static fractional offset within the CP be benign?</summary><p>In a channel-safe cyclic FFT window, static timing produces a phase slope across tones that pilot estimation can absorb. Drift changes the spacing of the FFT samples and can leave the CP-safe window, causing ICI or ISI.</p></details>
+<details><summary>Is known-clock resampling ideal reception?</summary><p>No. Finite interpolation of noisy samples can distort signal and noise; CSI and decisions remain practical. True clock parameters isolate the estimator from other receiver errors.</p></details>
+<details><summary>How would you track a realistic tens-of-ppm mismatch?</summary><p>Use a longer observation interval or suitable pilot-phase trends with a controlled fractional-delay resampler. Balance loop bandwidth, acquisition range, jitter and channel changes. This two-anchor block estimator is not a real-time tracking loop.</p></details>
+<p>No unknown packet-start acquisition, lock/detection/false-alarm tests, carrier offset, phase noise, sample jitter, coding, hardware or standards-specific throughput is claimed. Combined synchronization and tracking are later topics.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 5.3 · Fractional timing and sampling clock</footer></body></html>

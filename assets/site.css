@@ -87,3 +87,6 @@
 .public-loading .note{margin-top:12px}
 #startup-status{margin-bottom:12px}
 @media(max-width:600px){.public-links{padding:0 14px 10px;gap:3px 12px}.public-links a{min-height:38px;font-size:.85rem}}
+
+/* Narrow-view OFDM experiment hashes: wrap complete identifiers without clipping or altering desktop. */
+@media(max-width:780px){#app .muted span[id^="ofdm"][id$="-experiment-id"]{overflow-wrap:anywhere}}

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 5.2 · Practical OFDM CFO estimation and correction</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 5.2 · Practical OFDM CFO estimation and correction</h1>
+<p>Estimate the frequency mismatch between transmitter and receiver using repeated samples, correct the actual received signal and follow residual offset through FFT, pilot CSI, equalization and bit decisions.</p>
+<div class="actions"><a class="button" href="../../index.html#ofdmcfo">Open CFO synchronization</a><a class="button secondary" href="step-5-1.html">Review practical timing</a></div>
+<h2>1. What changes in the received signal?</h2>
+<p>At 1 MHz with N=64, subcarrier spacing is 15,625 Hz. A signed CFO of ε bins means ε × 15,625 Hz. Positive CFO rotates the complex baseband sample with increasing phase. Integer timing is known (start 24 samples), so timing errors do not confound this frequency experiment.</p>
+<div class="formula">r[n] = exp(j2πεn/N) Σ h[ℓ]u[n−ℓ] + w[n], &nbsp; σ<sub>w</sub><sup>2</sup> = 10<sup>−(Es/N0)<sub>dB</sub>/10</sup></div>
+<p>The full causal FIR output is rotated at the absolute sample index, then AWGN is added. Identity and long normalized FIR (delays 0, 3, 12) are fixed alternatives. QPSK or Gray 16-QAM payload contains four 64-point OFDM symbols, 16-sample CP, 17 known pilots and 15 data tones. Data bits per burst: 120 or 240. Noise refers to nominal active-grid Es=1, not measured training or sample power.</p>
+<h2>2. Learn from two repeated training halves</h2>
+<p>Transmit a 16-sample training CP and two copies of 32 constant-magnitude root-5 Zadoff–Chu samples, then a 16-zero guard before payload. With known integer timing, the training CP protects the repeated halves from the fixed channel's delay spread. The two clean channel-output halves are identical before CFO. Their received phase difference contains frequency information.</p>
+<div class="formula">p[m] = exp(−jπ·5m²/32), &nbsp; m = 0,...,31</div>
+<div class="formula">C<sub>L</sub> = Σ r[t<sub>m</sub>]*r[t<sub>m</sub>+L], &nbsp; ε̂ = N·arg(C<sub>L</sub>)/(2πL)</div>
+<p>For repeated training L=32 and all 32 pairs are used. Sum complex conjugate products before taking the principal angle. Because phase wraps modulo 2π, the estimate is periodic in ε with period N/L and principal range [−N/(2L), +N/(2L)). At L=32 this is [−1,+1) bins.</p>
+<h2>3. Compare CP-based estimation</h2>
+<p>Each OFDM prefix copies the tail of its own useful symbol. To avoid preceding-symbol contamination through delayed taps, discard the first 12 prefix samples for both channels using a fixed design delay bound and retain the final four. Each is paired with its copy 64 samples later. Sum those 16 products across four symbols before taking phase.</p>
+<div class="formula">C<sub>N</sub> = Σ<sub>s=0</sub><sup>3</sup> Σ<sub>m=12</sub><sup>15</sup> r[t<sub>s</sub>+m]*r[t<sub>s</sub>+m+N], &nbsp; ε̂ = arg(C<sub>N</sub>)/(2π)</div>
+<p>The 64-sample lag doubles angular sensitivity relative to 32, but halves unambiguous range to [−0.5,+0.5) bins. Fewer pairs and differing energies affect robustness. The CP receiver uses payload observations, not pre-packet acquisition. No timing or lock test is performed.</p>
+<table><thead><tr><th>True CFO (bins)</th><th>Training noiseless alias</th><th>CP noiseless alias</th><th>CP residual</th></tr></thead><tbody>
+<tr><td>+0.25</td><td>+0.25</td><td>+0.25</td><td>0</td></tr>
+<tr><td>+0.75 (default)</td><td>+0.75</td><td>−0.25</td><td>+1</td></tr>
+<tr><td>+1.25</td><td>−0.75</td><td>+0.25</td><td>+1</td></tr>
+<tr><td>−1.25</td><td>+0.75</td><td>−0.25</td><td>−1</td></tr>
+</tbody></table>
+<p>These are ideal phase predictions, not measured statistics. High SNR reduces phase jitter but cannot identify the correct modulo class. A high correlation magnitude does not guarantee an unaliased estimate.</p>
+<h2>4. Correct the real waveform and observe the FFT</h2>
+<p>Every branch receives the identical capture. The four correction offsets are zero, known truth (reference), training estimate and CP estimate. Derotate samples before cutting four payload symbols, with a continuous absolute-sample phase reference:</p>
+<div class="formula">v[n] = r[n] exp(−j2πε̂n/N), &nbsp; δ = ε−ε̂</div>
+<p>δ is the signed physical residual in bins, never wrapped to conceal an alias. Noninteger residual mixed with the FFT basis produces inter-carrier interference (ICI). Residual common phase also changes with absolute symbol start. Nonzero integer residual can move all bins by an integer without diffuse leakage; that still misplaces pilots and data.</p>
+<div class="formula">C<sub>m−k</sub>(δ) = (1/N) Σ<sub>q=0</sub><sup>N−1</sup> exp(j2π(m−k+δ)q/N)</div>
+<p>Ideal isolated-tone off-diagonal fraction is 1−|C<sub>0</sub>(δ)|². The actual coherent multi-tone ICI energy relative to ideal grid energy is a separate diagnostic and may exceed 100%. The clean reference uses truth only for explanation; actual receiver charts use FFTs of actual derotated samples. Neither energy ratio is a direct BER prediction.</p>
+<p>Each branch uses actual pilot LS, fixed 13-tap LMMSE CSI and the same single-tap MMSE equalizer before direct Gray decisions. Known CFO is not known channel. Phase and interference may invalidate the approximate diagonal channel model.</p>
+<div class="formula">Ĥ<sub>LS</sub> = Y<sub>p</sub>/P, &nbsp; G[k] = Ĥ[k]* / (|Ĥ[k]|² + σ<sub>w</sub>²), &nbsp; Z[k] = G[k]Y[k]</div>
+<h2>5. Read the metrics</h2>
+<p>112 replay points: 2 modulations × 2 channels × 7 CFOs (−1.25, −0.75, −0.25, 0, +0.25, +0.75, +1.25 bins) × 4 SNRs (0, 10, 20, 30 dB). Each has 128 independent bursts; 14,336 actual point-bursts. Paired source and original post-CFO noise draws are reused across alternatives, but derotation changes noise phase across correction offsets. Each branch's point BER denominator is all 15,360 QPSK or 30,720 16-QAM payload bits; no conditional lock denominator.</p>
+<div class="formula">BER = Σ e<sub>i</sub>/(JB), &nbsp; RMSE = √(Σδ<sub>i</sub>²/J), &nbsp; EVM (%) = 100√(Σ|Z−X|²/Σ|X|²)</div>
+<p>RMSE and signed residual bias quantify correction error, EVM pools symbol error energy. Pointwise 95% BER Hoeffding half-width √(ln(2/0.05)/(2J)) is 0.12004 at J=128, clipped to [0,1]. It treats independent bursts as observations, not individual correlated bits. Burst-error fraction is not standardized PER. No simultaneous, CFO-RMSE or EVM uncertainty claim is made.</p>
+<!-- BENCHMARK_START -->
+<p>Measured default: QPSK, long normalized FIR, true +0.75 bins, 20 dB, 128 independent bursts (15,360 bits/branch). Mean estimate/residual and EVM are aggregate metrics.</p>
+<table><thead><tr><th>Receiver</th><th>Mean correction (bins)</th><th>Residual bias (bins)</th><th>Residual RMSE (bins)</th><th>Errors / bits</th><th>BER</th><th>Pooled EVM</th></tr></thead><tbody>
+<tr><td>Uncorrected</td><td>+0.00000</td><td>+0.75000</td><td>0.75000</td><td>6,835 / 15,360</td><td>44.499%</td><td>224.01%</td></tr>
+<tr><td>Known CFO</td><td>+0.75000</td><td>+0.00000</td><td>0.00000</td><td>23 / 15,360</td><td>0.150%</td><td>20.29%</td></tr>
+<tr><td>Repeated training</td><td>+0.75010</td><td>-0.00010</td><td>0.00582</td><td>25 / 15,360</td><td>0.163%</td><td>20.35%</td></tr>
+<tr><td>CP estimate</td><td>-0.24895</td><td>+0.99895</td><td>0.99897</td><td>7,592 / 15,360</td><td>49.427%</td><td>217.02%</td></tr>
+</tbody></table>
+<p>Trial 0 actual training estimate +0.754624, CP estimate -0.251465 bins. Training physical residual -0.004624, CP residual +1.001465 bins. This single representative capture is not the 128-burst aggregate.</p>
+<p>At +1.25 bins and 30 dB, training mean correction is -0.75001, residual bias +2.00001, and 7,621/15,360 bit errors. CP mean correction is +0.25002 and residual bias +0.99998. At −1.25 bins and 30 dB, training and CP residual biases are -1.99982 and -0.99996, respectively. These actual alias examples have smaller phase jitter but wrong physical correction despite high SNR. Known CFO is the truth-limited offset reference, not ideal CSI.</p>
+<!-- BENCHMARK_END -->
+<h2>6. Explore</h2><ol>
+<li>Inspect training, guard and actual payload CP pairs in the received buffer.</li>
+<li>At +0.25 bins compare both estimators with known CFO over SNR. Predict phase jitter changes.</li>
+<li>At +0.75 bins compare estimates and signed residual. Is CP a valid phase solution but wrong physical offset?</li>
+<li>At ±1.25 bins, raise SNR to 30 dB. Can either modulo estimator resolve the true CFO?</li>
+<li>Use the manual correction sweep on the same actual trial: inspect downstream FFT, constellation and BER/EVM as signed residual changes.</li>
+<li>Compare QPSK and 16-QAM with distinct payload counts at fixed nominal active-grid Es/N0.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>Why does CFO produce ICI?</summary><p>A residual complex exponential multiplies the time-domain symbol. FFT projections no longer select only the matching orthogonal bin. Fractional offset spreads energy; a nonzero integer offset relocates bins.</p></details>
+<details><summary>Why retain only four CP pairs per symbol?</summary><p>The first 12 samples can contain delayed previous-symbol contributions. A fixed delay bound of 12 lets the remaining four match their tail copies without using channel truth.</p></details>
+<details><summary>Why is CP estimation ambiguous even at high SNR?</summary><p>The principal phase is periodic. At true +0.75 bins the CP estimate can be −0.25 because phase observations match. High SNR reduces variance but cannot resolve the +1-bin error. A separate wider-range or integer-ambiguity resolver is needed.</p></details>
+<details><summary>Is known CFO correction ideal reception?</summary><p>No. It removes oscillator offset only. Practical pilot CSI, residual noise and equalizer/demapper behavior remain. Compare it against the two practical estimators on the same capture.</p></details>
+<p>This experiment has known integer timing, fixed SISO channels and constant CFO. No packet detection, false-alarm or lock tests, phase noise, clock drift, coding, hardware or standards-specific throughput is claimed. Combined timing/CFO acquisition and tracking are later topics.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 5.2 · Known-timing carrier frequency offset study</footer></body></html>

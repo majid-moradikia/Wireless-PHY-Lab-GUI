@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 5.1 · Practical OFDM timing synchronization</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 5.1 · Practical OFDM timing synchronization</h1>
+<p>Locate a packet using a known preamble, derive the receiver's FFT windows from its estimated arrival, and compare strongest-peak and earliest-significant timing against known timing.</p>
+<div class="actions"><a class="button" href="../../index.html#ofdmtiming">Open timing synchronization</a><a class="button secondary" href="step-4-6.html">Review the OFDM system capstone</a></div>
+<h2>1. Start with a real received buffer</h2>
+<p>The true first-path preamble start <em>d</em> is unknown to the practical receiver. The transmitted frame contains leading silence, 63 known unit-magnitude Zadoff–Chu samples (root 5), 16 guard zeros, four OFDM CP blocks, and trailing silence. The receiver sees full causal multipath convolution and one complex AWGN vector across the 492-sample capture.</p>
+<div class="formula">p[n] = exp(−jπ·5n(n+1)/63), n = 0,...,62</div>
+<div class="formula">r[t] = Σ h[ℓ]u[t−ℓ] + w[t], &nbsp; σ<sub>w</sub><sup>2</sup> = 10<sup>−(Es/N0)<sub>dB</sub>/10</sup></div>
+<p>Fixed N = 64, CP = 16, 1 MHz sampling (1 sample = 1 µs), 17 known BPSK pilot tones, 15 data tones, QPSK or Gray 16-QAM. Four symbols give 120 or 240 payload bits. Nominal active-grid Es = 1 is the noise reference, not measured preamble or received sample power.</p>
+<table><thead><tr><th>Normalized fixed FIR</th><th>Nonzero tap delays (samples)</th><th>Excess delay</th></tr></thead><tbody><tr><td>Identity</td><td>0</td><td>0</td></tr><tr><td>Long</td><td>0, 3, 12</td><td>12</td></tr><tr><td>Weak earliest</td><td>0, 5, 12; delayed path at 5 strongest</td><td>12</td></tr></tbody></table>
+<p>All branches see identical source, channel and realized noise. Matching scenario/arrival/SNR points reuse paired trial source and absolute-index unit AWGN before scaling; changing arrival moves the signal relative to noise.</p>
+<h2>2. Estimate the first arrival</h2>
+<div class="formula">C[k] = Σ<sub>n=0</sub><sup>62</sup> p[n]*r[k+n], &nbsp; M[k] = |C[k]|² / (Σ|p[n]|² · Σ|r[k+n]|²)</div>
+<p>Scan candidate starts 0 through 63. A zero-energy candidate gets zero score. The strongest-peak policy selects the lowest-index global maximum. Both practical policies declare lock if that maximum is at least 0.12. The earliest-significant policy selects the first local maximum at least max(0.08, 0.20 × peak) with leftmost ties and endpoints treated as missing neighbors. A delayed strong replica or an earlier sidelobe can mislead either policy. Known timing uses true <em>d</em> with the same practical pilot receiver.</p>
+<p>When the declaration threshold fails, both practical receivers use strongest peak for a forced diagnostic decode while reporting no lock. A deployed receiver might drop instead. Forced BER includes all attempted bits; locked BER includes only declared bursts. No-lock events do not disappear from the primary denominator.</p>
+<h2>3. Place the FFT windows and inspect the real receiver</h2>
+<div class="formula">t̂<sub>s</sub> = d̂ + P + G + s(N+L) + L, &nbsp; Δ = d̂ − d</div>
+<p>P = preamble length, G = guard, L = CP, N = FFT length. For delay spread D and L ≥ D, every useful FFT sample remains within the same cyclic symbol only when</p>
+<div class="formula">D − L ≤ Δ ≤ 0</div>
+<p>Identity permits −16 through 0; the delay-12 channels permit −4 through 0. A positive five-sample offset is late and unsafe even though five is smaller than the CP. Within the interval, the clean circular model becomes</p>
+<div class="formula">Y<sub>s</sub>[k] = H[k] X<sub>s</sub>[k] exp(j2πkΔ/N) + W<sub>s</sub>[k]</div>
+<p>An early safe window creates a linear phase slope. The fixed 13-tap practical pilot prior covers delays 0–12; early window placement shifts effective tap delays and may mismatch that prior. Outside the safe interval, actual windows can mix symbols (ISI/ICI). No phase-only shortcut is used: each policy cuts and transforms actual observed samples, estimates pilot CSI and directly demaps the equalized data.</p>
+<div class="formula">Ĥ<sub>LS</sub> = Y<sub>p</sub>/P<sub>p</sub>, &nbsp; G[k] = Ĥ[k]* / (|Ĥ[k]|² + σ<sub>w</sub>²), &nbsp; Z[k] = G[k]Y[k]</div>
+<p>The receiver's pilot LMMSE estimate Ĥ feeds this MMSE equalizer; known timing is not known channel. The manual −8 to +8 sample scan reuses trial 0's actual buffer and repeats all receiver stages. Compare its clean shifted-diagonal mismatch against observed data EVM and BER.</p>
+<h2>4. Read acquisition and decoding metrics separately</h2>
+<p>The replay has 90 fixed points (2 modulations × 3 channels × 3 arrivals × 5 SNRs: 0, 5, 10, 20, 30 dB), 128 independent bursts per point, 11,520 actual bursts. The 2,073,600 bit opportunities per branch are paired across receiver branches.</p>
+<ul><li>Declaration fraction: passed score threshold out of all bursts; no timing truth required.</li><li>Exact / CP-safe lock fraction: declared and truth-known exact / CP-safe placement, out of all bursts.</li><li>Signed timing bias and RMSE: all estimates, including fallback.</li><li>Forced BER: all bit mismatches / all payload bits. Locked BER: mismatches / bits only for declared bursts; undefined if none.</li><li>Burst-error fraction: one or more mismatched forced payload bits; not a standards PER.</li><li>Pooled data EVM: square root of total equalized symbol error energy / total reference energy, in percent.</li></ul>
+<div class="formula">BER = Σ e<sub>j</sub> / (JB), &nbsp; RMSE = √(Σ Δ<sub>j</sub>²/J), &nbsp; EVM (%) = 100√(Σ|Z−X|²/Σ|X|²)</div>
+<p>With J independent bursts, pointwise 95% Hoeffding half-width √(ln(2/0.05)/(2J)) is 0.12004 at J=128. Intervals are clipped to [0,1] for all-burst BER, lock indicators and burst-error fraction. Correlated errors inside a burst are not treated as independent bits. No simultaneous or locked-BER/EVM uncertainty claim.</p>
+<h2>5. Measured default point</h2>
+<p>QPSK, weak earliest, arrival 24, 20 dB, 128 bursts:</p>
+<table><thead><tr><th>Timing</th><th>Declared</th><th>Exact / CP-safe</th><th>Forced errors / bits</th><th>Data EVM</th></tr></thead><tbody>
+<tr><td>Known</td><td>128/128</td><td>128/128 each</td><td>4 / 15,360</td><td>16.87%</td></tr>
+<tr><td>Strongest</td><td>128/128</td><td>0/128 each</td><td>377 / 15,360</td><td>52.75%</td></tr>
+<tr><td>Earliest significant</td><td>128/128</td><td>128/128 each</td><td>4 / 15,360</td><td>16.87%</td></tr></tbody></table>
+<p>Trial 0 peak 29 is five samples late (score 0.76381); true arrival 24 scores 0.19232 and qualifies as earliest. These are measured outcomes for this point, not a universal ordering. For a separate off-grid noiseless diagnostic, identity with true start 40 selects peak 40 but earliest 2 (score 0.22962). Weak earliest at true start 40 selects earliest 7 (score 0.17276). Partially overlapping training windows can have inflated normalized sidelobe scores; even zero noise does not guarantee robust earliest detection.</p>
+<p>All fixed-catalogue packets declared lock. A separate off-grid −50 dB trial demonstrates no declaration (peak score 0.05780), fallback at 37 and 67/120 forced bit errors. Since packets are always present, the experiment does not measure false alarms. This is integer timing with fixed channels, no CFO, phase noise, fractional timing, sample clock drift, coding or standards compliance.</p>
+<h2>6. Explore</h2><ol>
+<li>Change arrival 8 → 24 → 40 in identity; compare true start and detected start.</li>
+<li>For weak earliest, locate the dominant delayed peak and compare practical policies against known timing.</li>
+<li>For a delay-12 channel scan −4, 0 and +4 on one trial. Predict CP safety, then inspect clean mismatch, EVM and BER.</li>
+<li>Change SNR and compare exact and CP-safe lock with declaration. Report denominators and uncertainty.</li>
+<li>Switch QPSK and 16-QAM; distinguish training acquisition from payload demapping.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>Why can strongest peak be late?</summary><p>A delayed strong path can create a larger template match than the first weak path. Earliest-significant detection also has failure modes from noise and partial-window sidelobes.</p></details>
+<details><summary>Why is CP protection asymmetric?</summary><p>The lower bound protects against the prior symbol at the last path, and the upper bound protects against the next symbol at the first path. With this timing sign convention the safe interval is D−L through zero.</p></details>
+<details><summary>Why report forced and locked BER separately?</summary><p>Conditional errors can hide failed acquisitions. Always include declaration, timing quality and matching bit denominators. Neither is delivered throughput without a specified packet policy.</p></details>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 5.1 · Packet-present integer timing acquisition</footer></body></html>

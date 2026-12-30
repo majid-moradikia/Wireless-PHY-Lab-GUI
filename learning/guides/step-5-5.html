@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 5.5 · Integrated practical OFDM synchronization capstone</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 5.5 · Integrated practical OFDM synchronization capstone</h1>
+<p>Can the receiver recover the actual message, not just find a preamble or produce a constellation? Trace the complete framed message through the OFDM waveform, causal channel, asynchronous capture, practical acquisition and pilot tracking, actual decisions, header and CRC parsing, and end-to-end correct delivery.</p>
+<p>Prerequisites: <a href="step-1-1.html">information source and framing</a>, <a href="step-4-6.html">end-to-end OFDM waveform</a> and <a href="step-5-4.html">combined acquisition and tracking</a>. This is a finite canonical numerical experiment catalogue, not a live hardware or standards-compliant packet model. The four receiver branches share actual captured samples.</p>
+<div class="actions"><a class="button" href="../../index.html#ofdmsync">Open integrated synchronization workspace</a><a class="button secondary" href="../index.html">Learning guides</a></div>
+<h2>1. Frame the actual source message</h2>
+<p>Start with 65 source bits. Add a 16-bit unsigned length field (MSB first), the payload, a 16-bit CRC-16/CCITT-FALSE across header plus payload, and zero padding. The polynomial is x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1, initial register 0xffff, with no reflection or final XOR. Padding is not covered by this integrity check. A CRC detects errors but cannot correct them: there is no FEC or retransmission.</p>
+<p>Four payload OFDM symbols each use 15 data tones and 17 known BPSK pilots, in 64 FFT bins. The data capacity B=4×15×k, where k is bits per data symbol.</p>
+<table><thead><tr><th>Frame field</th><th>QPSK</th><th>Gray 16-QAM</th></tr></thead><tbody>
+<tr><td>Length field</td><td>16 bits</td><td>16 bits</td></tr><tr><td>Source</td><td>65 bits</td><td>65 bits</td></tr><tr><td>CRC</td><td>16 bits</td><td>16 bits</td></tr><tr><td>Padding</td><td>23 bits</td><td>143 bits</td></tr><tr><td>Actual mapped total</td><td>120 bits</td><td>240 bits</td></tr>
+<tr><td>Source-bit fraction</td><td>54.17%</td><td>27.08%</td></tr></tbody></table>
+<p>Higher-order modulation maps more bits but not more source information in this fixed-message experiment. We compare equal source length, fixed opportunity and nominal active-grid Es/N0, not equal Eb/N0 across modulation orders.</p>
+<h2>2. Actual waveform and shared capture</h2>
+<p>Inspect bits → mapped 4×15 data array → 4×64 resource grid with inserted pilots and nulls → IFFT and CP → packet samples. N=64, nominal F<sub>s</sub>=1 MHz, CP=16 samples, spacing 15,625 Hz. An 8× signed-bin OFDM synthesis creates the actual waveform:</p>
+<div class="formula">x(u) = N<sup>−1/2</sup> Σ<sub>k</sub> X[k] exp(j2πku/N)</div>
+<p>At unknown integer arrival A the first known 80-sample CP training has repeated useful halves, followed by 16 zero guard samples and full known CP training (useful start A+112). The four payload useful starts are A+192+80s. The 576-sample nominal TX preview and actual 640-sample RX capture contain the entire experiment. No trailing anchor is used. A normalized identity or causal long FIR precedes asynchronous waveform sampling. Receiver sample m occurs at nominal transmitter coordinate</p>
+<div class="formula">ρ = 10<sup>−6</sup>p, &nbsp; t(m)=τ+(1+ρ)m, &nbsp; F<sub>RX</sub>=F<sub>s</sub>/(1+ρ).</div>
+<p>Positive period ppm means a slower receiver sampling rate. At m=400, 3000 ppm accumulates 1.2 nominal samples; 20 ppm gives .008 sample. Extreme ppm cases intentionally magnify errors. Physical CFO ε, normalized to nominal subcarrier spacing, gives</p>
+<div class="formula">r[m]=v(t(m)) exp(j2πεt(m)/N)+w[m], &nbsp; ε<sub>RX</sub>=ε(1+ρ)</div>
+<p>v is the propagated linearly sampled waveform. Proper AWGN with variance 10<sup>−Es/N0(dB)/10</sup> given nominal Es=1 is added once; all practical receivers consume the same actual noisy array.</p>
+<h2>3. Detection, CFO and fractional acquisition</h2>
+<p>Compare 48 known full-training interior samples u[j], j=8,…,55, for each q=0,…,63 and seven CFO possibilities e from −.75 to +.75 in .25 steps. At m=q+112+j,</p>
+<div class="formula">C(q,e)=|Σ u[j]*r[m] exp(−j2πem/N)|² / (Σ|u[j]|² Σ|r[m]|²).</div>
+<p>The actual 64×7 maximum selects a coarse candidate. Declare detection only when its positive score reaches γ. A declaration does not guarantee usable CFO and timing: the repeated-training phase estimator must have a nondegenerate sum. For lag 32,</p>
+<div class="formula">R=Σ<sub>m</sub> r[m]*r[m+32], &nbsp; ε̂<sub>RX</sub>=64 arg(R)/(2π·32).</div>
+<p>The principal normalized CFO interval is [−1,+1). Derotate actual samples by exp(−j2πε̂<sub>RX</sub>m/N) using absolute receiver indices. A local full-training template scan ±2 receiver samples with 1/8 resolution uses a finite Lanczos interpolant to refine timing q̂. Truth is not available to practical receivers. Multipath, intercarrier interference, template bias and a grid-edge peak can limit performance.</p>
+<h2>4. CSI, residual phase and causal pilot feedback</h2>
+<p>FFT the corrected full training and divide by the known active tones: Ĥ[k]=Y<sub>train</sub>[k]/X<sub>train</sub>[k]. This is frozen practical LS CSI, not ideal channel knowledge. Receive symbol s at q̂+192+80s+a<sub>s</sub>+ℓ for ℓ=0,…,63. Known pilot P<sub>k</sub> yields the residual</p>
+<div class="formula">z<sub>k</sub>=Y<sub>k</sub>/(P<sub>k</sub>Ĥ<sub>k</sub>), &nbsp; arg z<sub>k</sub> ≃ φ<sub>s</sub>+b<sub>s</sub>k.</div>
+<p>Weighted common phase estimates a shared rotation. Sorted signed pilot tones and a weighted unwrapped line fit estimate phase slope with at least three reliable pilots. A positive slope estimates later sampling under a static cyclic-displacement approximation. Correct current data with the current pilots' phase/slope and move the next FFT window using</p>
+<div class="formula">d̂<sub>s</sub>=Nb<sub>s</sub>/(2π), &nbsp; a<sub>s+1</sub>=a<sub>s</sub>−clip(0.75d̂<sub>s</sub>,−1,+1).</div>
+<p>An invalid slope makes no timing update and falls back to valid CPE; invalid CPE gives no phase correction. This is bounded timing feedback, not an exact sampling-rate estimate or full affine compensator. Common phase and slope cannot remove all within-symbol sampling mismatch or ICI. Scalar MMSE weights use the frozen training estimate and nominal noise variance:</p>
+<div class="formula">G[k]=Ĥ[k]* / (|Ĥ[k]|²+σ<sub>w</sub>²), &nbsp; Z[k]=G[k]Y[k] exp(−j(φ̂<sub>s</sub>+b̂<sub>s</sub>k)).</div>
+<table><thead><tr><th>Branch (one shared capture)</th><th>Intervention</th></tr></thead><tbody>
+<tr><td>Known affine/CFO diagnostic</td><td>True timing and CFO, still practical training CSI, bypass detection gate.</td></tr><tr><td>Acquired frozen</td><td>Practical acquisition/refinement; no residual pilot correction.</td></tr><tr><td>Acquired CPE-only</td><td>Same practical estimates; common phase correction.</td></tr><tr><td>Acquired tracked</td><td>Same practical estimates; current pilot phase/slope plus next-window feedback.</td></tr></tbody></table>
+<h2>5. Physical-layer decisions are candidate frames</h2>
+<p>Every complete acquired receiver demaps an actual B-bit vector. The first 16 <strong>decided</strong> bits declare length L. The only structural length constraint is 1 ≤ L ≤ B−32. If valid, inspect the candidate slice [16,16+L), the following received CRC, and CRC computed over the decided header and candidate payload. Accept when header is valid and CRC matches. Padding zero/nonzero status is diagnostic only; it is not protected and does not decide acceptance. The parser never uses the transmitted 65 bits or the true source length. Simulator truth is used after acceptance only to count correct delivery versus corrupted acceptance.</p>
+<p>One flipped pad bit can change mapped-frame BER without breaking correct delivery. A flipped protected bit with unchanged incompatible CRC rejects delivery. A different self-consistent frame can pass CRC: a CRC check is not proof of correct data.</p>
+<ol>
+<li>No declaration: no practical decisions.</li>
+<li>Declaration but refinement or physical decode failure: no practical complete bits.</li>
+<li>Actual decoded vector: invalid length or CRC rejection is a delivery failure.</li>
+<li>CRC accepted: exact content/length check against simulator truth classifies correct versus corrupted acceptance.</li>
+</ol>
+<p>The known synchronization diagnostic bypasses the detection gate but can still have waveform, header or CRC failure.</p>
+<h2>6. Count reliability and goodput correctly</h2>
+<p>For a branch with D physically decoded attempts out of J transmissions, B mapped bits per frame, mapped-frame error counts E and equalized/reference symbols Z, X:</p>
+<div class="formula">BER = Σ E / (BD), &nbsp; EVM (%)=100√(Σ|Z−X|² / Σ|X|²)</div>
+<p>Pool over physically decoded packets only; the bit domain includes header, source, CRC and padding. Source-position errors are diagnostic, independent of parser acceptance. Undecoded packets have zero eligible decoded bits, null error observation and EVM. If D=0, conditional BER/EVM are undefined, never zero. With C exactly correct accepted deliveries, all J transmitted packet opportunities count:</p>
+<div class="formula">Delivery failure fraction = 1−C/J, &nbsp; T<sub>opp</sub>=640/F<sub>s</sub>=0.00064 s, &nbsp; correct goodput=65C/(JT<sub>opp</sub>).</div>
+<p>Maximum possible correct goodput for this fixed-source, fixed-opportunity experiment is 101.5625 kbit/s. This excludes corrupted acceptances and padding. It is not MAC/standard throughput. A stricter detector can lower conditional BER while increasing missed packets, worsening full-attempt delivery and goodput.</p>
+<p>Independent noise-only captures contain no packet, no reference bits or EVM. A false declaration is a real normalized correlation threshold crossing. Actually attempt practical refinement, symbol decisions and header/CRC parsing on declared noise frames; if that parser accepts, this is a false acceptance, not a correct delivery. Report the denominator as all held-out opportunities, not only declarations. No BER/EVM is assigned to nonexistent reference data. For proper unit-variance Gaussian noise with a deterministic length-48 template, the independent single-hypothesis tail gives a valid (not independent-hypotheses) union bound:</p>
+<div class="formula">P<sub>FA</sub> ≤ min(1,448(1−γ)<sup>47</sup>).</div>
+<p>The bound is on population declaration probability, not an observed empirical rate or a false CRC-accept probability. Pointwise 95% Hoeffding intervals use independent burst counts, not independent bits. Zero observed failures among J independent bursts has one-sided 95% upper probability 1−.05<sup>1/J</sup>; it is not proof of zero underlying risk.</p>
+<p>The catalogue uses 72 conditions (two modulations, two channels, three linked timing/CFO profiles, −5/10/30 dB nominal Es/N0, thresholds .25/.55), 128 independent bursts per condition. The threshold pair reuses the same payload/channel/noise, so 36 physical settings ×128 captures =4,608 distinct physical burst draws and 9,216 threshold-conditioned outcomes per branch, not 9,216 independent physical captures. Early-fast links arrival 8, τ=−.5, p=−3000, ε=−.65; nominal links 24/0/0/0; late-slow links 40/+.5/+3000/+.65. These are grouped stress scenarios, not isolated one-factor experiments. The separate noise set compares .15, .25 and .55 on 1,024 independent draws.</p>
+<!-- BENCHMARK_START -->
+<p>Measured default — QPSK, long FIR, late-slow linked +.65 CFO / +3000 ppm, 30 dB nominal Es/N0, γ=.25, 128 independent paired bursts. The known synchronization branch bypasses acquisition but still estimates training CSI. The other branches use the same practical estimates and shared capture.</p>
+<table><thead><tr><th>Receiver</th><th>Decoded / 128</th><th>Mapped bit errors / eligible</th><th>Conditional BER</th><th>Pooled EVM</th><th>CRC accepted / correct</th><th>Delivery failures</th><th>Correct goodput (kbit/s)</th></tr></thead><tbody>
+<tr><td>Known affine/CFO</td><td>128 / 128</td><td>0 / 15,360</td><td>0.000%</td><td>8.04%</td><td>128 / 128</td><td>0</td><td>101.562</td></tr>
+<tr><td>Acquired frozen</td><td>128 / 128</td><td>1,336 / 15,360</td><td>8.698%</td><td>55.03%</td><td>0 / 0</td><td>128</td><td>0.000</td></tr>
+<tr><td>Acquired CPE-only</td><td>128 / 128</td><td>1,236 / 15,360</td><td>8.047%</td><td>54.40%</td><td>0 / 0</td><td>128</td><td>0.000</td></tr>
+<tr><td>Acquired tracking</td><td>128 / 128</td><td>0 / 15,360</td><td>0.000%</td><td>12.06%</td><td>128 / 128</td><td>0</td><td>101.562</td></tr>
+</tbody></table>
+<p>Actual trial 0 peak score 0.714856, q=39, coarse CFO +0.50, refined start +38.87500, estimated apparent CFO +0.654722. Tracked header length 65, received and recomputed CRC 0x1685/0x1685, pad valid=True, exact payload delivered=True. Tracked FFT-window offsets +0.00000, -0.19338, -0.43870, -0.66000 RX samples. Across 128 actual tracked attempts zero observed delivery failures gives an exact one-sided pointwise 95% upper failure probability 2.313%; not proof of perfect reliability.</p>
+<p>Actual paired threshold stress: at −5 dB the .25 gate locks 2/128; 2 decoded allocated frames supply 113/240 bit errors and EVM 109.63%; no exact accepted delivery. With the same captures at .55 the gate locks 0/128, conditional BER/EVM undefined/undefined; correct goodput stays 0.000 kbit/s. At 10 dB increasing .25 to .55 reduces tracked locked attempts 128/128 → 102/128, raw conditional BER 8.555% → 8.064%, but exact goodput remains zero. A detector and conditional BER alone cannot predict delivered data.</p>
+<p>Actual Gray 16-QAM, long channel, early-fast −.65 CFO, 30 dB, γ=.25: known diagnostic 121/128 correct, frozen 1/128, CPE-only 0/128, tracked 68/128; tracked pooled EVM 11.21%, correct goodput 53.955 kbit/s. Validity of source delivery is not equivalent to requiring every pad bit to be correct.</p>
+<table><thead><tr><th>Threshold</th><th>False declarations / 1,024</th><th>Locks</th><th>Frozen/CPE/tracked complete decisions</th><th>Valid lengths (frozen/CPE/tracked)</th><th>False accepts (frozen/CPE/tracked)</th></tr></thead><tbody>
+<tr><td>0.15</td><td>118 / 1,024</td><td>118</td><td>118/118/118</td><td>0/1/0</td><td>0/0/0</td></tr>
+<tr><td>0.25</td><td>1 / 1,024</td><td>1</td><td>1/1/1</td><td>0/0/0</td><td>0/0/0</td></tr>
+<tr><td>0.55</td><td>0 / 1,024</td><td>0</td><td>0/0/0</td><td>0/0/0</td><td>0/0/0</td></tr>
+</tbody></table>
+<p>Held-out noise-only actual maximum is trial 476, peak 0.26647896; actual tracked candidate header 64684, CRC accepted False. Each case uses the same 1,024 noise-only opportunities; there is no reference BER/EVM. Across 1,024 draws with zero observed parser false acceptances, one-sided exact pointwise upper probability is 0.2921%. A declaration can be true as an observed correlation event while being false as a packet declaration.</p>
+<!-- BENCHMARK_END -->
+<h2>7. Explore the integrated chain</h2>
+<ol>
+<li>Open the default QPSK chain. Inspect the 65 source bits, actual header/CRC and pad, mapped symbols, packet capture, recovered frame and actual integrity checks. Which branch delivers?</li>
+<li>Change detector threshold while holding other settings fixed. At low Es/N0 inspect missing-packet counts and conditional BER/EVM eligibility, then compare full-attempt delivery and goodput.</li>
+<li>Inspect all four branches under long-channel, finite CFO and timing stress. Relate actual pilot slope to the following FFT-window offset, then check accepted/rejected packets.</li>
+<li>Compare QPSK and Gray 16-QAM with equal source size. Interpret the additional padding rather than claiming extra useful payload or equal Eb/N0.</li>
+<li>Inspect the separate noise-only trial counts and distinguish actual detector false declaration from parser false acceptance.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>Why is packet detection not the same as packet delivery?</summary><p>A training match only declares a candidate. Refinement may fail, actual bit decisions may be wrong, and the decoded header or CRC can reject them. Count correct acceptance over all opportunities.</p></details>
+<details><summary>Why report conditional BER and end-to-end correct goodput together?</summary><p>Low BER over easy decoded packets can hide acquisition misses. Goodput counts only exact accepted useful payload over the complete opportunity, including unsuccessful attempts.</p></details>
+<details><summary>Does a CRC repair errors or guarantee correctness?</summary><p>No. It detects many error patterns by comparing received and recomputed CRC, but different self-consistent frames can pass. Truth-correct delivery cannot be inferred solely from CRC acceptance.</p></details>
+<details><summary>Why use signed pilot phase slope after CFO estimation?</summary><p>Residual timing displacement approximately rotates tones in proportion to signed frequency. CPE alone misses this slope. The current symbol fit moves only the following FFT window. Within-symbol rate mismatch and ICI can remain.</p></details>
+<details><summary>Why does 16-QAM not double goodput in this experiment?</summary><p>Both branches allocate the same time and deliver 65 source bits only if accepted correctly; extra mapped bits are largely unprotected pad. Adaptive rate/payload allocation is a different model.</p></details>
+<p>No product, RF hardware, protocol, live publication or standards-compliance qualification is claimed.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 5.5 · Integrated practical OFDM synchronization capstone</footer></body></html>

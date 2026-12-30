@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Step 6.1 · CRC, Hamming block coding and error control</title><link rel="stylesheet" href="../style.css"></head>
+<body><header><nav><strong>Wireless PHY Laboratory</strong><a href="../../index.html#system">System &amp; experiments</a><a href="../index.html">Learning guides</a></nav></header>
+<main><article>
+<h1>Step 6.1 · CRC, Hamming block coding and error control</h1>
+<p>A radio can recover bits and detect an invalid packet using a CRC, but can it repair a corrupted message without retransmission? Forward error correction trades extra transmitted bits for the ability to correct some error patterns.</p>
+<p>Prerequisites: <a href="step-1-1.html">source bits and framing</a>, <a href="step-1-2.html">modulation</a>, <a href="step-5-5.html">practical synchronization and delivery</a>. This finite numerical catalogue isolates the coding stage with an ideal synchronized unit-gain symbol channel; it is not coded OFDM yet, an actual hardware or standards test, or a retransmission protocol.</p>
+<div class="actions"><a class="button" href="../../index.html#blockcoding">Open integrated block coding workspace</a><a class="button secondary" href="../index.html">Learning guides</a></div>
+<h2>1. Follow the same message</h2>
+<p>Begin with 48 application payload bits. Append 16 CRC-16/CCITT-FALSE bits (MSB first), then divide the 64 protected bits into sixteen four-bit data blocks. The receiver knows the fixed length; no header is used. Choose uncoded, systematic Hamming (7,4) SEC or extended Hamming (8,4) SECDED. Map the actual encoded bits to BPSK (one bit per symbol) or Gray QPSK (two). Unit-energy symbols pass through proper complex AWGN at an ideal decision plane. The receiver produces hard decisions, runs the selected decoder, recomputes CRC and decides whether to accept the candidate payload. Only the evaluator knows the transmitted source.</p>
+<table><thead><tr><th>Quantity</th><th>Uncoded + CRC</th><th>Hamming SEC</th><th>Extended SECDED</th></tr></thead><tbody>
+<tr><td>Protected message bits</td><td>64</td><td>64</td><td>64</td></tr>
+<tr><td>Code rate</td><td>1</td><td>4/7</td><td>1/2</td></tr>
+<tr><td>Minimum distance</td><td>1</td><td>3</td><td>4</td></tr>
+<tr><td>Transmitted bits</td><td>64</td><td>112</td><td>128</td></tr>
+<tr><td>Payload / transmitted bit</td><td>0.750</td><td>0.429</td><td>0.375</td></tr>
+<tr><td>BPSK / QPSK symbols</td><td>64 / 32</td><td>112 / 56</td><td>128 / 64</td></tr>
+<tr><td>Guaranteed correction / detection while correcting</td><td>CRC detection only</td><td>One error / —</td><td>One error / two errors</td></tr>
+</tbody></table>
+<p>Inspect the actual source, CRC, data blocks, encoded words, symbols, noisy received symbols, hard bits, received words, syndrome, correction and payload in sequence. The CRC depends on all source bits; an encoded word depends on only its own four protected bits. QPSK can group two bits from neighboring seven-bit words. A coded word, source bit, symbol and packet are not interchangeable.</p>
+<h2>2. CRC detects; FEC corrects</h2>
+<p>The CRC polynomial is x<sup>16</sup> + x<sup>12</sup> + x<sup>5</sup> + 1 with initial 0xffff, no reflection or final XOR. Recompute it from the candidate 48 payload bits; compare to received candidate CRC. A match shows self-consistency, not proof of truth. No correction, authentication, or unconditional false-accept probability is supplied by CRC alone.</p>
+<p>Minimum Hamming distance is the least number of bit positions differing between distinct valid words. Guaranteed correction radius is floor((d<sub>min</sub>−1)/2). Distance three corrects one error; distance four corrects one and detects a double error while correcting singles. Multiple errors beyond these guarantees can be missed or miscorrected.</p>
+<h2>3. Generator, parity-check matrix and syndrome</h2>
+<p>Use row-vector arithmetic modulo two. For systematic Hamming (7,4), G is 4×7, H is 3×7, and the exact column convention of H is 111, 110, 101, 011, 100, 010, 001 from left to right. The first four coded positions hold information. The last three hold FEC parity. The column construction makes each single-error syndrome unique.</p>
+<div class="formula">G = [I<sub>4</sub> | P], &nbsp; H = [P<sup>T</sup> | I<sub>3</sub>], &nbsp; GH<sup>T</sup> = 0 (mod 2)</div>
+<div class="formula">c = uG (mod 2), &nbsp; s = rH<sup>T</sup> (mod 2)</div>
+<p>For one bit flip, s identifies the corresponding nonzero H column. Flip that position. A syndrome of zero means a valid word, not necessarily the one sent. Two errors can mimic a single-error syndrome; SEC may miscorrect to another valid word. Appending an overall even-parity bit creates an extended (8,4) code, whose fourth parity-check row is all ones (last column is 0001). Total received parity q distinguishes guaranteed double errors from single errors.</p>
+<table><thead><tr><th>Base syndrome s</th><th>Overall parity q</th><th>SECDED action</th></tr></thead><tbody>
+<tr><td>zero</td><td>0</td><td>Check passes, no correction</td></tr>
+<tr><td>nonzero</td><td>1</td><td>Correct identified bit among first seven</td></tr>
+<tr><td>zero</td><td>1</td><td>Correct overall parity position</td></tr>
+<tr><td>nonzero</td><td>0</td><td>Detected uncorrectable word; no guessed correction</td></tr>
+</tbody></table>
+<p>This table classifies zero, one and two flips correctly. It does not guarantee correct results for triple or larger errors.</p>
+<h2>4. Inject actual hard-bit errors</h2>
+<p>With the full original source and CRC held fixed, XOR an explicit mask into only the first word under a clean link. All other words are unchanged. There are 16 uncoded, 128 SEC and 256 SECDED masks, each executed. The mask is MSB first: its highest place controls the first bit displayed. Inspect actual received values, syndrome and parity, chosen correction or flag, candidate message and computed versus received CRC. Try no errors, one data error, one parity error, two errors and more. A clean post-correction syndrome does not guarantee correct data; a double error in parity positions can cause a SECDED rejection even if the payload bits are correct.</p>
+<h2>5. Compare systems at equal source-payload energy</h2>
+<p>Let L=48 useful bits, n actual transmitted bits, m=log<sub>2</sub>(M), N<sub>s</sub>=n/m transmitted symbols and E<sub>s</sub>=1. Source-payload bit energy includes CRC and code overhead.</p>
+<div class="formula">E<sub>b,payload</sub> = N<sub>s</sub>E<sub>s</sub>/L, &nbsp; γ<sub>s</sub> = (L/N<sub>s</sub>) γ<sub>b,payload</sub>, &nbsp; N<sub>0</sub> = 1/γ<sub>s</sub></div>
+<p>In complex AWGN total noise variance is N<sub>0</sub>, with N<sub>0</sub>/2 per real dimension. The more redundant code receives a lower E<sub>s</sub>/N<sub>0</sub> under equal energy per payload bit. This accounting does not hold packet time or resources equal. At fixed symbol rate more bits require longer airtime; compare efficiency and delivered bits per symbol. A fixed E<sub>s</sub>/N<sub>0</sub> comparison would grant the lower-rate branch more energy per payload bit.</p>
+<p>Define R<sub>eff</sub>=L/n. Under coherent hard BPSK and Gray QPSK, raw channel-bit error probability is</p>
+<div class="formula">p = Q(√(2 R<sub>eff</sub> γ<sub>b,payload</sub>)).</div>
+<p>It is not decoded payload BER. Both modulations have the same ideal channel-bit probability at these constraints; QPSK halves the number of symbols and finite noise draws need not agree. For uncoded+CRC, an exact 64-bit protected frame occurs with probability (1−p)<sup>64</sup>. Word-level theory does not replace actual CRC/decoder delivery.</p>
+<h2>6. Interpret performance and packet outcomes</h2>
+<p>Over J frames, count raw channel-bit errors over Jn bits and candidate payload errors over 48J payload positions (including rejected candidates, not accepted-only BER). Decoder flag and CRC rejection can overlap; final acceptance requires CRC pass and no uncorrectable SECDED flag. Correct delivery means acceptance and exact source payload by evaluator truth; a corrupt acceptance or rejected correct candidate counts as failed delivery.</p>
+<div class="formula">P<sub>fail</sub> = 1 − C/J, &nbsp; η = 48C/(J N<sub>s</sub>) correct payload bits per transmitted symbol</div>
+<p>C counts exact accepted messages. Correct goodput at a common symbol rate equals η times the symbol rate under the simplified model. It excludes training, turnaround, scheduling, real RF limitations and retransmissions. Extra bits and rejected messages cost airtime. Lower coded BER does not guarantee higher efficiency. Coding gain must be a measured horizontal shift at a common attainable BER or delivery-failure target under stated constraints, not an assumed improvement.</p>
+<p>Uncertainty is frame-based, not independent post-FEC bits. With J independent trials and no observed failures, the exact one-sided 95% upper failure probability is 1−0.05<sup>1/J</sup>. A finite zero is not a guarantee.</p>
+<!-- BENCHMARK_START -->
+<p>Measured catalogue: two modulations, three modes, seven source-payload Eb/N0 points (−2, 0, 2, 4, 6, 8 and 10 dB), 2,048 frames per condition. There are 42 cases and 86,016 branch-frame attempts; source data and Gaussian prefixes are paired, not 86,016 mutually independent source frames.</p>
+<table><thead><tr><th>Modulation / mode</th><th>Payload Eb/N0 (dB)</th><th>Actual Es/N0 (dB)</th><th>Raw BER</th><th>Candidate BER</th><th>Correct / 2048</th><th>Flag / CRC reject</th><th>Correct bits/sym</th></tr></thead><tbody>
+<tr><td>BPSK · Uncoded + CRC</td><td>4</td><td>2.751</td><td>0.025444</td><td>0.025859</td><td>374 / 2048</td><td>0 / 1674</td><td>0.13696</td></tr>
+<tr><td>BPSK · Hamming SEC</td><td>4</td><td>0.320</td><td>0.071071</td><td>0.037638</td><td>487 / 2048</td><td>0 / 1561</td><td>0.10191</td></tr>
+<tr><td>BPSK · Extended SECDED</td><td>4</td><td>-0.260</td><td>0.085693</td><td>0.041728</td><td>184 / 2048</td><td>1767 / 1760</td><td>0.03369</td></tr>
+<tr><td>BPSK · Uncoded + CRC</td><td>8</td><td>6.751</td><td>0.000938</td><td>0.000905</td><td>1930 / 2048</td><td>0 / 118</td><td>0.70679</td></tr>
+<tr><td>BPSK · Hamming SEC</td><td>8</td><td>4.320</td><td>0.009853</td><td>0.000936</td><td>1980 / 2048</td><td>0 / 68</td><td>0.41434</td></tr>
+<tr><td>BPSK · Extended SECDED</td><td>8</td><td>3.740</td><td>0.014599</td><td>0.001272</td><td>1880 / 2048</td><td>164 / 130</td><td>0.34424</td></tr>
+<tr><td>QPSK · Uncoded + CRC</td><td>4</td><td>5.761</td><td>0.026833</td><td>0.026764</td><td>359 / 2048</td><td>0 / 1689</td><td>0.26294</td></tr>
+<tr><td>QPSK · Hamming SEC</td><td>4</td><td>3.331</td><td>0.070182</td><td>0.037150</td><td>532 / 2048</td><td>0 / 1516</td><td>0.22266</td></tr>
+<tr><td>QPSK · Extended SECDED</td><td>4</td><td>2.751</td><td>0.084515</td><td>0.041982</td><td>178 / 2048</td><td>1775 / 1763</td><td>0.06519</td></tr>
+</tbody></table>
+<p>At the default 4 dB BPSK source-energy point, SEC changes candidate payload BER from 0.025859 uncoded to 0.037638 (here higher, despite reducing its own pre-FEC BER); SECDED yields 0.041728. Correct delivery is 374/487/184 out of 2,048 attempts (uncoded/SEC/SECDED). Correct bits per symbol are 0.13696/0.10191/0.03369. Thus candidate BER, delivery and symbol efficiency measure different engineering outcomes. CRC mismatch and decoder flags can overlap; the final gate rejects either. A displayed zero is an observed count, not a population guarantee.</p>
+<p>Actual first-word mask counts: across 21 two-bit SEC masks, 0 CRC-gated correct deliveries; across 28 two-bit SECDED masks, 28 detected flags and 0 correct deliveries. Noiseless XOR masks are separate deterministic experiments. In AWGN, observed CRC and flag counts arise from actual hard decisions.</p>
+<!-- BENCHMARK_END -->
+<h2>7. Explore the chain</h2>
+<ol>
+<li>Predict and test single and double error masks; follow the actual syndrome, correction, CRC and delivery.</li>
+<li>Change mode under the same payload energy. Inspect the raw IQ symbols, hard decisions and transmitted cost.</li>
+<li>Compare raw hard BER with the analytic curve, then candidate BER, CRC rejection, delivery failure and efficiency. Explain differences between their rankings.</li>
+<li>Compare BPSK and QPSK with equal payload energy and note symbol counts. Use actual counts and uncertainty if a measured trace has zeros.</li>
+</ol>
+<h2>Interview practice</h2>
+<details><summary>What does syndrome decoding guarantee?</summary><p>For Hamming distance three, a single error equals one nonzero H column and can be corrected. Multiple errors can yield the same syndrome. A valid corrected word need not be the original word.</p></details>
+<details><summary>Why append even parity?</summary><p>Combined with the base syndrome, total parity distinguishes guaranteed double errors from singles. Distance four supports SECDED but not arbitrary error correction.</p></details>
+<details><summary>Does a CRC repair residual errors?</summary><p>No. It compares the received and independently computed check and detects many residual patterns. A self-consistent wrong message can pass; correction requires separate FEC.</p></details>
+<details><summary>Can lower BER produce lower goodput?</summary><p>Yes. Extra symbols incur cost and rejected frames consume attempts. Divide successfully delivered correct source bits by transmitted symbols, not by only accepted packets.</p></details>
+<details><summary>Why equal payload Eb/N0 rather than symbol SNR?</summary><p>Equal symbol SNR grants extra energy per payload bit to a lower-rate code. The fair source-energy convention includes both CRC and FEC cost, so the symbol SNR changes by rate.</p></details>
+<details><summary>Does observing zero failures establish perfect delivery?</summary><p>No. Use the trial count and finite-sample uncertainty. More independent frames are needed for stronger rare-failure claims.</p></details>
+<p>No standards compliance, RF hardware, coded OFDM, retransmission or security qualification is claimed. This step supplies a reusable coding foundation for subsequent phases.</p>
+<p><a href="../index.html">Back to learning guides</a></p>
+</article></main><footer>Wireless PHY Laboratory · Step 6.1 · CRC, Hamming block coding and error control</footer></body></html>
