@@ -518,11 +518,20 @@ const registry=[
     "status": "Recorded experiment"
   },
   {
+    "id": "dlmumimo",
+    "label": "Downlink MU-MIMO · transmit precoding for two users",
+    "area": "system",
+    "group": "Phase 8 · Multiuser communication",
+    "step": "8.6",
+    "keywords": "downlink MU MIMO transmit precoding beamforming MRT ZF RZF rank orthogonal collinear Rayleigh AWGN interference base station two users power energy cross term goodput",
+    "status": "Recorded experiment"
+  },
+  {
     "id": "learn",
     "label": "Learn",
     "area": "learn",
     "group": "Getting started & shared tools",
-    "step": "0–8.5",
+    "step": "0–8.6",
     "keywords": "guide definitions formulas interview questions concepts tutorial",
     "status": "Learning resources"
   }
@@ -532,7 +541,7 @@ const standalone=[
  {href:"./phase2/path_loss.html",label:"Large-scale propagation and path loss",group:"Phase 2 · Physical wireless link",step:"2.2",keywords:"propagation distance FSPL shadowing path loss",status:"Engineering guide"},
  {href:"./phase2/link_budget.html",label:"Standalone link budget",group:"Phase 2 · Physical wireless link",step:"2.3",keywords:"EIRP antenna gain margin link budget",status:"Engineering guide"},
  {href:"./phase2/receiver_noise.html",label:"Receiver noise and sensitivity",group:"Phase 2 · Physical wireless link",step:"2.4",keywords:"noise figure Friis thermal sensitivity",status:"Engineering guide"},
- {href:"./learning/index.html",label:"All learning guides",group:"Getting started & shared tools",step:"0–8.5",keywords:"learning guides mathematics tutorials interviews",status:"Learning resources"}
+ {href:"./learning/index.html",label:"All learning guides",group:"Getting started & shared tools",step:"0–8.6",keywords:"learning guides mathematics tutorials interviews",status:"Learning resources"}
 ];
 const entries=[...registry,...standalone];
 const byId=new Map(registry.map(r=>[r.id,r]));
@@ -633,8 +642,9 @@ function overviewMarkup(){
  ["ofdma","Explore OFDMA resource allocation","Compare TDMA, localized and distributed allocation under matched sampled frames"],
  ["ofdmascheduling","Compare OFDMA subcarrier schedulers","Fixed and adaptive quota-exact allocation, actual goodput and past-service fairness"],
  ["ulmumimo","Explore uplink MU-MIMO","Separate simultaneous users with two BS antennas and actual MF, ZF and MMSE"],
+ ["dlmumimo","Explore downlink MU-MIMO","Compare MRT, ZF and RZF transmit beams, energy and two independent UE decisions"],
  ].map(([id,label,desc])=>'<div>'+btn("nav",label,id,"ux-task-button")+'<small>'+esc(desc)+'</small></div>').join("")+'</div></section>'
- +'<section class="panel"><h2>What is available?</h2><p>Steps 0–8.5 are preserved. The browser shows bounded, actual Python-generated simulation records and engineering calculations, and clearly distinguishes idealized blocks, bypasses and planned design configurations. It is not a general-purpose live simulator.</p></section>';
+ +'<section class="panel"><h2>What is available?</h2><p>Steps 0–8.6 are preserved. The browser shows bounded, actual Python-generated simulation records and engineering calculations, and clearly distinguishes idealized blocks, bypasses and planned design configurations. It is not a general-purpose live simulator.</p></section>';
 }
 function focusHeading(app){
  const h=app?.querySelector("h1");if(!h)return;

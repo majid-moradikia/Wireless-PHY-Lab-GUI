@@ -2,7 +2,7 @@
  * Route-scoped immutable objects, compressed/raw integrity, bounded loading. */
 (function(g){
  "use strict";
- const MANIFEST_SHA256="02a9855309ee073b7e6d94b567b72f959ab9f15c4287d5e888e134753c48108f";
+ const MANIFEST_SHA256="0e9a5d798b84ca1235e55c6d6083263ae3f992884477da73538a65c4ba0c3b68";
  const baseURL=new URL(".",document.currentScript.src);
  let manifest=null, manifestPromise=null;
  const pending=new Map(), queue=[], caseIndices=new Map();
